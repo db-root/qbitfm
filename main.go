@@ -1,0 +1,374 @@
+package main
+
+import (
+	"context"
+	"embed"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"log"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+//go:embed ui.html
+var uiFS embed.FS
+
+type config struct {
+	addr    string
+	qbit    string
+	token   string
+	pathMap map[string]string
+	timeout time.Duration
+}
+
+var cfg config
+
+type torrent struct {
+	Hash        string  `json:"hash"`
+	Name        string  `json:"name"`
+	State       string  `json:"state"`
+	Progress    float64 `json:"progress"`
+	Size        int64   `json:"size"`
+	SavePath    string  `json:"save_path"`
+	Category    string  `json:"category"`
+	ContentPath string  `json:"content_path"`
+}
+
+type torrentFile struct {
+	Name     string  `json:"name"`
+	Size     int64   `json:"size"`
+	Progress float64 `json:"progress"`
+}
+
+type missingFile struct {
+	Path string `json:"path"`
+	Size int64  `json:"size"`
+}
+
+type item struct {
+	Hash         string        `json:"hash"`
+	Name         string        `json:"name"`
+	State        string        `json:"state"`
+	Category     string        `json:"category"`
+	Progress     float64       `json:"progress"`
+	Size         int64         `json:"size"`
+	SavePath     string        `json:"savePath"`
+	FileCount    int           `json:"fileCount"`
+	MissingCount int           `json:"missingCount"`
+	MissingBytes int64         `json:"missingBytes"`
+	MissingFiles []missingFile `json:"missingFiles,omitempty"`
+	Severity     string        `json:"severity"` // ok | partial | zombie
+	ContentPath  string        `json:"contentPath"`
+}
+
+type report struct {
+	GeneratedAt time.Time `json:"generatedAt"`
+	TookMs      int64     `json:"tookMs"`
+	Total       int       `json:"total"`
+	Ok          int       `json:"ok"`
+	Partial     int       `json:"partial"`
+	Zombie      int       `json:"zombie"`
+	Incomplete  int       `json:"incomplete"`
+	TotalBytes  int64     `json:"totalBytes"`
+	ZombieBytes int64     `json:"zombieBytes"`
+	Items       []item    `json:"items"`
+	Error       string    `json:"error,omitempty"`
+}
+
+// maxMissingDetail 每个种子最多回传多少条缺失文件明细，避免整季包撑爆响应
+const maxMissingDetail = 200
+
+var (
+	cacheMu  sync.Mutex
+	cacheRep *report
+	cacheAt  time.Time
+)
+
+func qbitGet(ctx context.Context, path string, out any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(cfg.qbit, "/")+path, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("qbit %s -> HTTP %d", path, resp.StatusCode)
+	}
+	return json.NewDecoder(resp.Body).Decode(out)
+}
+
+func qbitPost(ctx context.Context, path string, form url.Values) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(cfg.qbit, "/")+path, strings.NewReader(form.Encode()))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		return fmt.Errorf("qbit %s -> HTTP %d", path, resp.StatusCode)
+	}
+	return nil
+}
+
+// resolvePath 把 NAS 上的路径映射成本机路径（本地开发用），未配置则原样返回。
+func resolvePath(p string) string {
+	for from, to := range cfg.pathMap {
+		if strings.HasPrefix(p, from) {
+			return to + strings.TrimPrefix(p, from)
+		}
+	}
+	return p
+}
+
+func buildReport(ctx context.Context) *report {
+	start := time.Now()
+	var ts []torrent
+	if err := qbitGet(ctx, "/api/v2/torrents/info", &ts); err != nil {
+		return &report{GeneratedAt: time.Now(), Error: "读取 qbit 失败: " + err.Error()}
+	}
+
+	items := make([]item, len(ts))
+	sem := make(chan struct{}, 8)
+	var wg sync.WaitGroup
+	for i, t := range ts {
+		wg.Add(1)
+		go func(i int, t torrent) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+
+			it := item{Hash: t.Hash, Name: t.Name, State: t.State, Category: t.Category,
+				Progress: t.Progress, Size: t.Size, ContentPath: t.ContentPath, SavePath: t.SavePath}
+			var files []torrentFile
+			fctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+			err := qbitGet(fctx, "/api/v2/torrents/files?"+url.Values{"hash": {t.Hash}}.Encode(), &files)
+			cancel()
+			if err != nil || len(files) == 0 {
+				it.Severity = "unknown"
+				items[i] = it
+				return
+			}
+			root := resolvePath(t.SavePath)
+			it.FileCount = len(files)
+			for _, f := range files {
+				p := filepath.Join(root, filepath.FromSlash(f.Name))
+				if _, err := os.Stat(p); err != nil {
+					it.MissingCount++
+					it.MissingBytes += f.Size
+					if len(it.MissingFiles) < maxMissingDetail {
+						it.MissingFiles = append(it.MissingFiles, missingFile{Path: p, Size: f.Size})
+					}
+				}
+			}
+			// 未下完的种子本来就缺文件（还没下到），单独归类避免误报
+			switch {
+			case it.MissingCount == 0:
+				it.Severity = "ok"
+			case t.Progress < 0.999 && !strings.HasPrefix(t.State, "paused") && !strings.HasPrefix(t.State, "stopped"):
+				it.Severity = "incomplete"
+			case it.MissingCount == it.FileCount:
+				it.Severity = "zombie"
+			default:
+				it.Severity = "partial"
+			}
+			items[i] = it
+		}(i, t)
+	}
+	wg.Wait()
+
+	rep := &report{GeneratedAt: time.Now(), Total: len(items), Items: items}
+	for _, it := range items {
+		switch it.Severity {
+		case "ok":
+			rep.Ok++
+		case "partial":
+			rep.Partial++
+		case "zombie":
+			rep.Zombie++
+			rep.ZombieBytes += it.Size
+		case "incomplete":
+			rep.Incomplete++
+		}
+		rep.TotalBytes += it.Size
+	}
+	sort.SliceStable(rep.Items, func(i, j int) bool {
+		rank := func(s string) int {
+			switch s {
+			case "zombie":
+				return 0
+			case "partial":
+				return 1
+			case "unknown":
+				return 2
+			case "incomplete":
+				return 3
+			}
+			return 4
+		}
+		if rank(rep.Items[i].Severity) != rank(rep.Items[j].Severity) {
+			return rank(rep.Items[i].Severity) < rank(rep.Items[j].Severity)
+		}
+		return rep.Items[i].MissingBytes > rep.Items[j].MissingBytes
+	})
+	rep.TookMs = time.Since(start).Milliseconds()
+	return rep
+}
+
+func authOK(r *http.Request) bool {
+	if cfg.token == "" {
+		return true
+	}
+	if r.URL.Query().Get("token") == cfg.token {
+		return true
+	}
+	if r.Header.Get("X-Token") == cfg.token {
+		return true
+	}
+	if c, err := r.Cookie("token"); err == nil && c.Value == cfg.token {
+		return true
+	}
+	return false
+}
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func handleAudit(w http.ResponseWriter, r *http.Request) {
+	cacheMu.Lock()
+	defer cacheMu.Unlock()
+	force := r.URL.Query().Get("refresh") == "1"
+	if !force && cacheRep != nil && time.Since(cacheAt) < 60*time.Second {
+		writeJSON(w, 200, cacheRep)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Minute)
+	defer cancel()
+	rep := buildReport(ctx)
+	cacheRep, cacheAt = rep, time.Now()
+	writeJSON(w, 200, rep)
+}
+
+func handleTorrentAction(w http.ResponseWriter, r *http.Request, endpoint string, form url.Values) {
+	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
+	defer cancel()
+	if err := qbitPost(ctx, endpoint, form); err != nil {
+		writeJSON(w, 502, map[string]string{"error": err.Error()})
+		return
+	}
+	cacheMu.Lock()
+	cacheRep = nil // 让下一次刷新重新扫描
+	cacheMu.Unlock()
+	writeJSON(w, 200, map[string]string{"ok": "1"})
+}
+
+// env 读取环境变量，为空则用默认值（便于 Docker/Compose 配置）
+func env(key, def string) string {
+	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+		return v
+	}
+	return def
+}
+
+func main() {
+	var addr, qbitURL, token, pathMap string
+	flag.StringVar(&addr, "addr", env("LISTEN_ADDR", "127.0.0.1:18080"), "监听地址")
+	flag.StringVar(&qbitURL, "qbit", env("QBIT_URL", "http://127.0.0.1:10001"), "qBittorrent WebUI 地址")
+	flag.StringVar(&token, "token", env("TOKEN", ""), "访问令牌（留空=不鉴权，建议只在局域网用）")
+	flag.StringVar(&pathMap, "pathmap", env("PATH_MAP", ""), "路径映射，逗号分隔 from=to，例如 /vol2/1000/qbit=/data/qbit")
+	flag.Parse()
+
+	cfg = config{addr: addr, qbit: qbitURL, token: token, pathMap: map[string]string{}, timeout: 30 * time.Second}
+	for _, pair := range strings.Split(pathMap, ",") {
+		if pair == "" {
+			continue
+		}
+		kv := strings.SplitN(pair, "=", 2)
+		if len(kv) == 2 {
+			cfg.pathMap[kv[0]] = kv[1]
+		}
+	}
+
+	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/" {
+			http.NotFound(w, r)
+			return
+		}
+		b, _ := uiFS.ReadFile("ui.html")
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write(b)
+	})
+
+	http.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		_, _ = w.Write([]byte("ok"))
+	})
+
+	http.HandleFunc("/api/audit", func(w http.ResponseWriter, r *http.Request) {
+		if !authOK(r) {
+			writeJSON(w, 403, map[string]string{"error": "token 无效"})
+			return
+		}
+		handleAudit(w, r)
+	})
+
+	http.HandleFunc("/api/torrents/delete", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, 405, map[string]string{"error": "POST only"})
+			return
+		}
+		if !authOK(r) {
+			writeJSON(w, 403, map[string]string{"error": "token 无效"})
+			return
+		}
+		_ = r.ParseForm()
+		hashes := strings.TrimSpace(r.FormValue("hashes"))
+		if hashes == "" {
+			writeJSON(w, 400, map[string]string{"error": "缺少 hashes"})
+			return
+		}
+		del := "false"
+		if r.FormValue("deleteFiles") == "true" {
+			del = "true"
+		}
+		handleTorrentAction(w, r, "/api/v2/torrents/delete", url.Values{"hashes": {hashes}, "deleteFiles": {del}})
+	})
+
+	for name, endpoint := range map[string]string{"pause": "/api/v2/torrents/stop", "resume": "/api/v2/torrents/start"} {
+		name, endpoint := name, endpoint
+		http.HandleFunc("/api/torrents/"+name, func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodPost || !authOK(r) {
+				writeJSON(w, 403, map[string]string{"error": "拒绝访问"})
+				return
+			}
+			_ = r.ParseForm()
+			hashes := strings.TrimSpace(r.FormValue("hashes"))
+			if hashes == "" {
+				writeJSON(w, 400, map[string]string{"error": "缺少 hashes"})
+				return
+			}
+			handleTorrentAction(w, r, endpoint, url.Values{"hashes": {hashes}})
+		})
+	}
+
+	log.Printf("qbit-audit 启动：listen=%s qbit=%s token=%v pathmap=%v", addr, qbitURL, token != "", cfg.pathMap)
+	if err := http.ListenAndServe(addr, nil); err != nil {
+		log.Fatal(err)
+	}
+}

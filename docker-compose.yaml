@@ -1,0 +1,30 @@
+# qbit-audit 示例编排
+# 1) 修改 volumes 为你的 qBittorrent 保存路径（必须与 qbit 里一致）
+# 2) 在 .env 里设置 TOKEN（或直接写 environment）
+# 3) docker compose up -d  →  http://<host>:18099/?token=<TOKEN>
+
+services:
+  qbit-audit:
+    image: qbit-audit:0.1.0
+    container_name: qbit-audit
+    restart: unless-stopped
+
+    # qBittorrent WebUI 通常只监听本机/白名单网段，host 网络最省事
+    network_mode: host
+
+    environment:
+      LISTEN_ADDR: 0.0.0.0:18099
+      # qBittorrent WebUI 有 IP 白名单（WebUI\AuthSubnetWhitelist），127.0.0.1 通常不放行。
+      # 填宿主的 Tailscale/内网 IP，或把容器源地址加进 qbit 白名单。示例用 Tailscale IP：
+      QBIT_URL: ${QBIT_URL:-http://100.80.0.2:10001}
+      TOKEN: ${TOKEN:?请在 .env 中设置 TOKEN}
+      # 若容器内路径与 qbit 报告的不一致，用下面这行做前缀映射
+      # PATH_MAP: /vol2/1000/qbit=/data/qbit
+
+    volumes:
+      # 必须与 qBittorrent 的保存路径完全一致；只读即可
+      - /vol2/1000/qbit:/vol2/1000/qbit:ro
+
+    read_only: true
+    security_opt:
+      - no-new-privileges:true

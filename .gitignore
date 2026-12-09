@@ -1,0 +1,16 @@
+# 构建产物
+/qbit-audit
+/dist/
+*.exe
+
+# 本地配置/密钥
+.env
+*.local
+
+# 编辑器与系统文件
+.idea/
+.vscode/
+.DS_Store
+
+# 日志
+*.log

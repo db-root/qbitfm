@@ -1,0 +1,11 @@
+# 用预编译的静态二进制打包，无需拉取 golang 镜像（适合离线/内网构建）
+# 用法：make docker-runtime  或  docker build -f Dockerfile.runtime -t qbit-audit:0.1.0 .
+FROM scratch
+
+COPY qbit-audit /qbit-audit
+
+ENV LISTEN_ADDR=0.0.0.0:18099 \
+    QBIT_URL=http://127.0.0.1:10001
+
+EXPOSE 18099
+ENTRYPOINT ["/qbit-audit"]
