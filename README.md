@@ -198,6 +198,7 @@ qBittorrent 多数写接口只接受 `application/x-www-form-urlencoded`，传 J
 
 ## Roadmap
 
+- [ ] **补齐 / 重新校验按钮**（已定稿设计，见 [docs/BACKLOG.md](docs/BACKLOG.md) B-001）
 - [ ] 每日自动巡检 + 异常推送（Webhook / Telegram）
 - [ ] 按目录聚合视图、按体积排序
 - [ ] 导出 CSV / JSON 报告

@@ -121,6 +121,16 @@
     <tbody id="rows"><tr><td colspan="7" class="dim">加载中…</td></tr></tbody>
   </table>
 </main>
+<div id="tokenbox" class="modal-bg" hidden>
+  <div class="modal" style="max-width:460px">
+    <h3>需要访问令牌</h3>
+    <div class="body">这个页面受 token 保护。请粘贴启动时配置的 <code>TOKEN</code>（容器里通常是 <code>.env</code> 中的值）。</div>
+    <input id="tk" type="text" placeholder="粘贴 token" style="width:100%;background:#141922;border:1px solid #2c3444;color:var(--fg);border-radius:8px;padding:9px 12px;font-size:13px;outline:none">
+    <div class="mActions">
+      <button id="tkOk" class="primary">保存并刷新</button>
+    </div>
+  </div>
+</div>
 <div id="modal" class="modal-bg" hidden>
   <div class="modal">
     <h3 id="mTitle">删除种子</h3>
@@ -168,7 +178,13 @@ async function load(force){
     if(REP.error){ $('#err').style.display='block'; $('#err').textContent = REP.error; }
     render();
   } catch(e) {
-    $('#err').style.display='block'; $('#err').textContent = '请求失败：' + e.message;
+    if(/token|403/i.test(e.message)){
+      $('#err').style.display='none';
+      $('#tokenbox').hidden = false;
+      setTimeout(()=>$('#tk').focus(), 50);
+    } else {
+      $('#err').style.display='block'; $('#err').textContent = '请求失败：' + e.message;
+    }
   } finally {
     $('#refresh').disabled = false; $('#refresh').textContent = '刷新';
   }
@@ -324,6 +340,13 @@ async function act(kind, hashes){
 }
 
 $('#refresh').onclick = () => load(true);
+$('#tkOk').onclick = () => {
+  const v = $('#tk').value.trim();
+  if(!v) return;
+  localStorage.setItem('qbitAuditToken', v);
+  const u = new URL(location.href); u.searchParams.set('token', v); location.href = u.toString();
+};
+$('#tk').addEventListener('keydown', e => { if(e.key === 'Enter') $('#tkOk').click(); });
 $('#q').addEventListener('input', e => { Q = e.target.value; render(); });
 $('#q').addEventListener('keydown', e => { if(e.key === 'Escape'){ Q=''; e.target.value=''; render(); } });
 document.querySelectorAll('.chip').forEach(c => c.onclick = () => {
