@@ -490,9 +490,21 @@ func env(key, def string) string {
 
 // ---------------- 连接信息：配置文件 / 界面查看与修改（B-003） ----------------
 
-// defaultConfigFile 是连接信息配置文件的默认路径。
-// 容器里 /config 是唯一可写目录（根文件系统 read_only），因此默认放这里。
-const defaultConfigFile = "/config/qbitfm.json"
+// defaultConfigFile 返回连接信息配置文件的默认路径，按运行环境自适应：
+//   - 容器内（存在 /.dockerenv）：/config/qbitfm.json —— 根文件系统通常是只读的，/config 是唯一可写卷
+//   - 普通用户 / 二进制安装：$XDG_CONFIG_HOME 或 ~/.config 下的 qbitfm/config.json
+//   - 兜底：/etc/qbitfm/config.json
+//
+// 显式传入 -config 或 CONFIG_FILE 时以它为准；FPK / systemd 等系统级安装建议显式指定到应用数据目录。
+func defaultConfigFile() string {
+	if _, err := os.Stat("/.dockerenv"); err == nil {
+		return "/config/qbitfm.json"
+	}
+	if d, err := os.UserConfigDir(); err == nil && d != "" {
+		return filepath.Join(d, "qbitfm", "config.json")
+	}
+	return "/etc/qbitfm/config.json"
+}
 
 // connFile 是配置文件的结构（也是 /api/config/test 与 POST /api/config 的请求体）。
 // 密码只在这里和内存里出现，任何响应/日志都不得回显。
@@ -889,7 +901,7 @@ func main() {
 	flag.StringVar(&pathMap, "pathmap", env("PATH_MAP", ""), "路径映射，逗号分隔 from=to，例如 /vol2/1000/qbit=/data/qbit")
 	flag.StringVar(&qbitUser, "qbit-user", env("QBIT_USER", ""), "qBittorrent WebUI 用户名（留空=按 IP 白名单免登录）")
 	flag.StringVar(&qbitPass, "qbit-pass", env("QBIT_PASS", ""), "qBittorrent WebUI 密码（配合 -qbit-user 使用）")
-	flag.StringVar(&configFile, "config", env("CONFIG_FILE", defaultConfigFile), "连接信息配置文件路径；文件存在时优先于 qbit 相关环境变量")
+	flag.StringVar(&configFile, "config", env("CONFIG_FILE", defaultConfigFile()), "连接信息配置文件路径；文件存在时优先于 qbit 相关环境变量")
 	showVersion := flag.Bool("version", false, "打印版本信息后退出")
 	flag.Parse()
 
