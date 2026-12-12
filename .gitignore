@@ -12,5 +12,9 @@
 .vscode/
 .DS_Store
 
+# Python 缓存（mock 脚本）
+__pycache__/
+*.pyc
+
 # 日志
 *.log

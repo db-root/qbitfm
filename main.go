@@ -85,6 +85,34 @@ type report struct {
 // maxMissingDetail 每个种子最多回传多少条缺失文件明细，避免整季包撑爆响应
 const maxMissingDetail = 200
 
+// maxRecheckBatch 一次最多允许重新校验的种子数。
+// 重新校验要读全量数据（大包几十 GB），会和其它任务抢磁盘 IO / 带宽，
+// 因此服务端强制限流，不能只靠前端限制（B-001）。
+const maxRecheckBatch = 3
+
+// parseHashes 解析 "a|b|c" 形式的 hash 列表：去空白、去空段、去重，并做基本格式校验。
+func parseHashes(raw string) ([]string, error) {
+	out := make([]string, 0, 4)
+	seen := make(map[string]struct{}, 4)
+	for _, h := range strings.Split(raw, "|") {
+		h = strings.TrimSpace(h)
+		if h == "" {
+			continue
+		}
+		if len(h) < 8 || len(h) > 64 || strings.IndexFunc(h, func(r rune) bool {
+			return !(r >= '0' && r <= '9' || r >= 'a' && r <= 'f' || r >= 'A' && r <= 'F')
+		}) >= 0 {
+			return nil, fmt.Errorf("hash 格式不合法：%q", h)
+		}
+		if _, ok := seen[h]; ok {
+			continue
+		}
+		seen[h] = struct{}{}
+		out = append(out, h)
+	}
+	return out, nil
+}
+
 var (
 	cacheMu  sync.Mutex
 	cacheRep *report
@@ -348,6 +376,36 @@ func main() {
 			del = "true"
 		}
 		handleTorrentAction(w, r, "/api/v2/torrents/delete", url.Values{"hashes": {hashes}, "deleteFiles": {del}})
+	})
+
+	http.HandleFunc("/api/torrents/recheck", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, 405, map[string]string{"error": "POST only"})
+			return
+		}
+		if !authOK(r) {
+			writeJSON(w, 403, map[string]string{"error": "token 无效"})
+			return
+		}
+		_ = r.ParseForm()
+		hashes, err := parseHashes(r.FormValue("hashes"))
+		if err != nil {
+			writeJSON(w, 400, map[string]string{"error": err.Error()})
+			return
+		}
+		if len(hashes) == 0 {
+			writeJSON(w, 400, map[string]string{"error": "缺少 hashes"})
+			return
+		}
+		if len(hashes) > maxRecheckBatch {
+			writeJSON(w, 400, map[string]string{"error": fmt.Sprintf(
+				"一次最多重新校验 %d 个种子（本次 %d 个），请分批操作；大包重新校验会读全量数据，同时跑多个会拖慢磁盘与带宽",
+				maxRecheckBatch, len(hashes))})
+			return
+		}
+		// 只触发重新校验，刻意不调用 /torrents/start：校验完种子保持暂停/排队，
+		// 是否补下由用户在界面上再点「继续」（安全优先，见 B-001 设计）。
+		handleTorrentAction(w, r, "/api/v2/torrents/recheck", url.Values{"hashes": {strings.Join(hashes, "|")}})
 	})
 
 	for name, endpoint := range map[string]string{"pause": "/api/v2/torrents/stop", "resume": "/api/v2/torrents/start"} {

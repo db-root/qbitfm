@@ -21,6 +21,7 @@ qBittorrent 不会主动扫描磁盘，飞牛影视/相册等应用删文件时�
 - **搜索**：按种子名 / 保存路径 / 内容路径 / 分类 / 缺失文件路径过滤，空格分隔多关键词（AND），关键词高亮
 - **删除种子**：点击即弹确认框，**默认不删文件**；勾选「同时删除磁盘文件」才连文件一起删（勾选后选项块变红警示）
 - **暂停 / 继续**：对「缺几个文件、以后想补」的种子做止血处理
+- **重新校验并补齐（v0.2.0）**：在「部分缺失」行展开的缺失明细区里，二级入口一键触发 qBittorrent 重新校验，缺失文件会自动回到下载队列；「整包缺失」行给文案更重的「整包重下」。确认框写明总体积 / 缺失体积 / 占带宽与磁盘 IO / PT 计入下载量，**默认不自动开始下载**，一次最多 3 个（服务端强制）
 - **只读挂载即可运行**：删文件行为由 qBittorrent 自己执行，本工具不需要写权限
 - **单二进制 + 内嵌前端**：无 Node/Python 依赖，镜像 10MB 以内
 
@@ -28,6 +29,8 @@ qBittorrent 不会主动扫描磁盘，飞牛影视/相册等应用删文件时�
 |---|
 | ![缺失明细](docs/images/detail.png) |
 | ![删除确认](docs/images/delete-modal.png) |
+| ![重新校验（展开明细里的二级入口）](docs/images/recheck-detail.png) |
+| ![重新校验确认框（写明代价）](docs/images/recheck-confirm.png) |
 
 ---
 
@@ -109,7 +112,7 @@ make build        # 需要 Go 1.22+
 仓库自带假 qBittorrent API 与假文件，方便调 UI：
 
 ```bash
-python3 mock/qbit_mock.py &          # 假 qbit，监听 18999
+python3 mock/qbit_mock.py &          # 假 qbit，监听 18999（GET /__calls 可看写接口调用记录）
 go run . -addr 127.0.0.1:28080 -qbit http://127.0.0.1:18999 \
          -token dev -pathmap /vol2/1000/qbit=/tmp/qbit-mock/vol2/1000/qbit
 ```
@@ -141,6 +144,7 @@ go run . -addr 127.0.0.1:28080 -qbit http://127.0.0.1:18999 \
 | POST | `/api/torrents/delete` | 删种子，form 参数 `hashes=a|b`、`deleteFiles=true|false` |
 | POST | `/api/torrents/pause` | 暂停种子，form 参数 `hashes=…` |
 | POST | `/api/torrents/resume` | 继续种子，form 参数 `hashes=…` |
+| POST | `/api/torrents/recheck` | 重新校验（补齐），form 参数 `hashes=…`，一次最多 3 个，不自动继续 |
 
 ```bash
 curl -s "http://127.0.0.1:18099/api/audit?refresh=1&token=$TOKEN" | jq '{total,ok,partial,zombie,zombieBytes}'
@@ -198,7 +202,7 @@ qBittorrent 多数写接口只接受 `application/x-www-form-urlencoded`，传 J
 
 ## Roadmap
 
-- [ ] **补齐 / 重新校验按钮**（已定稿设计，见 [docs/BACKLOG.md](docs/BACKLOG.md) B-001）
+- [x] **补齐 / 重新校验按钮**（v0.2.0 已实施，见 [docs/BACKLOG.md](docs/BACKLOG.md) B-001）
 - [ ] 每日自动巡检 + 异常推送（Webhook / Telegram）
 - [ ] 按目录聚合视图、按体积排序
 - [ ] 导出 CSV / JSON 报告

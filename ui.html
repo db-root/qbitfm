@@ -37,6 +37,7 @@
   .b-ok{background:#17301f;color:#7ee2a8;border-color:#245c3a}
   .b-unknown{background:#232733;color:#9aa4bb;border-color:#333a4a}
   .b-incomplete{background:#182338;color:#8fb3ff;border-color:#2a3c5e}
+  .b-checking{background:#1b2a3d;color:#9fc4ff;border-color:#2c4567}
   .name{min-width:240px;max-width:560px;word-break:break-word}
   .name .mono{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:600px}
   .mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;color:var(--dim)}
@@ -46,6 +47,8 @@
   .detail-row td{background:#12151b;border-bottom:1px solid var(--line)}
   .dhead{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:2px 0 8px;font-size:12px}
   .dhead code{background:#0c0f14;border:1px solid #232a38;border-radius:6px;padding:2px 6px;font-size:12px;color:#c7d2e6}
+  .dactions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:10px;padding-top:10px;border-top:1px dashed #232a38}
+  .dactions .dim{font-size:12px}
   .mini{padding:3px 8px;font-size:12px;border-radius:6px}
   .flist{max-height:260px;overflow:auto;border:1px solid #232a38;border-radius:8px;background:#0e1218;padding:6px 8px}
   .fitem{display:flex;justify-content:space-between;gap:12px;padding:3px 0;border-bottom:1px dashed #1c2331;font-size:12px}
@@ -73,6 +76,7 @@
   .chk{display:flex;gap:8px;align-items:flex-start;background:#1d2330;border:1px solid #2c3444;border-radius:8px;padding:10px 12px;font-size:13px;cursor:pointer}
   .chk small{display:block;color:var(--dim);font-size:12px;margin-top:2px}
   .chk.warn,.chk:has(input:checked){border-color:#5b2b2f;background:#2c2026}
+  #mChkWrap[hidden]{display:none}
   .mActions{display:flex;gap:8px;justify-content:flex-end;margin-top:16px}
 </style>
 </head>
@@ -168,15 +172,21 @@ async function api(path, opts){
   return j;
 }
 
-async function load(force){
-  $('#refresh').disabled = true;
-  $('#refresh').textContent = force ? '扫描中…' : '刷新';
-  if(force){ $('#rows').innerHTML = '<tr><td colspan="7" class="dim">正在扫描全部种子与磁盘文件，请稍候…</td></tr>'; }
+async function load(force, silent){
+  $('#refresh').disabled = !silent;
+  $('#refresh').textContent = (force && !silent) ? '扫描中…' : '刷新';
+  if(force && !silent){ $('#rows').innerHTML = '<tr><td colspan="7" class="dim">正在扫描全部种子与磁盘文件，请稍候…</td></tr>'; }
   try {
     REP = await api('/api/audit' + (force ? '?refresh=1' : ''));
     $('#err').style.display = 'none';
     if(REP.error){ $('#err').style.display='block'; $('#err').textContent = REP.error; }
     render();
+    // 页面打开/刷新时若已有种子在 qbit 里校验，接管成轮询，校验结束后自动重扫
+    if(REP && (REP.items||[]).some(it => /^checking/i.test(it.state||''))){
+      const now = Date.now();
+      (REP.items||[]).forEach(it => { if(/^checking/i.test(it.state||'') && !CHECKING.has(it.hash)) CHECKING.set(it.hash, now); });
+      startCheckingPoll();
+    }
   } catch(e) {
     if(/token|403/i.test(e.message)){
       $('#err').style.display='none';
@@ -208,7 +218,27 @@ function detailRow(it){
     '<div class="dhead"><span class="dim">保存路径</span> <code>' + escapeHtml(it.savePath||'-') + '</code>' +
     '<button class="mini" data-copy="' + escapeHtml((it.missingFiles||[]).map(f=>f.path).join('\n')) + '">复制全部缺失路径</button></div>' +
     fileListHtml(it, 200) +
+    recheckActionHtml(it) +
     '</td></tr>';
+}
+
+// recheckActionHtml 只给 partial / zombie 生成补下入口，且放在展开的缺失明细区（二级动入口），
+// 不与行内的「删除种子」并排，避免误点（B-001 交互设计）。
+function recheckActionHtml(it){
+  if(it.severity !== 'partial' && it.severity !== 'zombie') return '';
+  const checking = isChecking(it);
+  if(it.severity === 'zombie'){
+    return '<div class="dactions">' +
+      '<button class="danger mini" data-act="recheck" data-h="' + it.hash + '"' + (checking ? ' disabled' : '') + '>' +
+        (checking ? '校验中…' : '整包重下（重新校验全部文件）') + '</button>' +
+      '<span class="dim">文件已全部不在磁盘上：校验会重建全部 ' + it.fileCount + ' 个文件，等于全量重下 ' + gb(it.size) + '</span>' +
+      '</div>';
+  }
+  return '<div class="dactions">' +
+    '<button class="primary mini" data-act="recheck" data-h="' + it.hash + '"' + (checking ? ' disabled' : '') + '>' +
+      (checking ? '校验中…' : '重新校验并补齐') + '</button>' +
+    '<span class="dim">重新校验后只补下缺失的 ' + it.missingCount + ' 个文件（' + gb(it.missingBytes) + '），不会自动开始下载</span>' +
+    '</div>';
 }
 
 function render(){
@@ -235,19 +265,19 @@ function render(){
     (FILTER!=='all' ? ' · 过滤：' + FILTER : '');
   if(!rows.length){ $('#rows').innerHTML = '<tr><td colspan="7" class="dim">没有符合条件的条目</td></tr>'; return; }
   $('#rows').innerHTML = rows.map(it => {
-    const badge = '<span class="badge b-'+it.severity+'">'+({zombie:'整包缺失',partial:'部分缺失',ok:'完好',unknown:'无法判断',incomplete:'未下完'}[it.severity]||it.severity)+'</span>';
-    const miss = it.missingCount ? (it.missingCount + '/' + it.fileCount + ' 个 · ' + fmt(it.missingBytes)) : '-';
+    const checking = isChecking(it);
+    const badge = '<span class="badge b-'+(checking?'checking':it.severity)+'">'+(checking?'校验中':({zombie:'整包缺失',partial:'部分缺失',ok:'完好',unknown:'无法判断',incomplete:'未下完'}[it.severity]||it.severity))+'</span>';
     const checked = SEL.has(it.hash) ? 'checked' : '';
     const open = EXPAND_HASH === it.hash;
     const main = '<tr>'+
       '<td><input type="checkbox" class="sel" data-h="'+it.hash+'" '+checked+'></td>'+
-      '<td>'+badge+'<div class="mono">'+it.state+'</div></td>'+
+      '<td>'+badge+'<div class="mono">'+escapeHtml(it.state)+(checking && !/^checking/i.test(it.state||'') ? ' · 已提交' : '')+'</div></td>'+
       '<td class="name">'+highlight(it.name, tokens)+'<div class="mono" title="'+escapeHtml(it.savePath||'')+'">保存于 '+highlight(it.savePath||'-', tokens)+'</div></td>'+
       '<td>'+escapeHtml(it.category||'-')+'</td>'+
       '<td>'+fmt(it.size)+'</td>'+
       '<td>'+(it.missingCount
           ? '<button class="linkbtn" data-expand="'+it.hash+'">'+(open?'收起':'查看 '+it.missingCount+' 个缺失文件')+'</button>'+
-            '<div class="mono" style="color:var(--warn);margin-top:2px">'+it.missingCount+'/'+it.fileCount+' · '+fmt(it.missingBytes)+'</div>'
+            '<div class="mono" style="color:var(--warn);margin-top:2px">'+(checking ? '校验中，完成后自动刷新' : it.missingCount+'/'+it.fileCount+' · '+fmt(it.missingBytes))+'</div>'
           : '<span class="dim">-</span>')+'</td>'+
       '<td><div class="row">'+
         '<button class="danger" data-act="del" data-h="'+it.hash+'">删除种子</button>'+
@@ -307,6 +337,9 @@ function askDelete(hashes){
       : '将删除以下 ' + items.length + ' 个种子：<br>' + items.slice(0,8).map(it => '· ' + escapeHtml(it.name)).join('<br>') +
         (items.length > 8 ? '<br>… 还有 ' + (items.length-8) + ' 个' : '');
     $('#mDelFiles').checked = false;
+    $('#mChkWrap').hidden = false;
+    $('#mOk').className = 'danger';
+    $('#mOk').textContent = '确认删除';
     $('#modal').hidden = false;
     const done = (ok) => {
       $('#modal').hidden = true;
@@ -317,6 +350,110 @@ function askDelete(hashes){
     $('#mCancel').onclick = () => done(false);
     $('#modal').onclick = e => { if(e.target.id === 'modal') done(false); };
   });
+}
+
+// ---------------- B-001 重新校验 / 补齐 ----------------
+const RECHECK_LIMIT = 3;      // 与服务端 maxRecheckBatch 保持一致（服务端才是硬限制）
+const CHECKING = new Map();   // hash -> 提交时间戳；qbit 状态到位后以 state=checking* 为准
+let POLL_TIMER = null, POLL_ACTIVE = false;
+
+function isChecking(it){
+  return !!it && (CHECKING.has(it.hash) || /^checking/i.test(it.state || ''));
+}
+// 代价文案里统一用 GB（与服务端字节数直接对应）
+function gb(b){ return ((b||0) / 1073741824).toFixed(2) + ' GB'; }
+
+// askRecheck 二次确认：必须写清代价——总体积、缺失体积、占带宽/磁盘 IO、PT 计入下载量、不自动开始下载
+function askRecheck(hashes){
+  return new Promise(resolve => {
+    const items = (REP.items||[]).filter(it => hashes.includes(it.hash));
+    const one = items.length === 1 ? items[0] : null;
+    const totalSize = items.reduce((a, it) => a + (it.size||0), 0);
+    const missSize = items.reduce((a, it) => a + (it.missingBytes||0), 0);
+    const isZombie = one ? one.severity === 'zombie' : items.some(it => it.severity === 'zombie');
+    $('#mTitle').textContent = one
+      ? (isZombie ? '整包重下（重新校验）' : '重新校验并补齐')
+      : ('重新校验 ' + items.length + ' 个种子');
+    const head = one
+      ? '<b>' + escapeHtml(one.name) + '</b><br><span class="mono">' + escapeHtml(one.savePath||'') + '</span>'
+      : '将对以下 ' + items.length + ' 个种子重新校验：<br>' +
+        items.slice(0,8).map(it => '· ' + escapeHtml(it.name)).join('<br>') +
+        (items.length > 8 ? '<br>… 还有 ' + (items.length-8) + ' 个' : '');
+    const cost = isZombie
+      ? '将重新校验 <b>' + gb(totalSize) + '</b>，缺失 <b>' + gb(missSize) + '</b>：文件已全部不在磁盘上，等于<b>整包重下</b>'
+      : '将重新校验 <b>' + gb(totalSize) + '</b>，并补下缺失的 <b>' + gb(missSize) + '</b>' +
+        (one ? '（' + one.missingCount + ' 个文件）' : '');
+    $('#mBody').innerHTML = head +
+      '<div style="margin-top:12px;color:var(--fg)">' + cost + '</div>' +
+      '<ul style="margin:10px 0 0;padding-left:18px;line-height:1.8">' +
+        '<li>会占用带宽与磁盘 IO：校验要读全量数据，大包可能要几分钟</li>' +
+        '<li>PT 站会计入下载量，影响分享率</li>' +
+        '<li><b>不会自动开始下载</b>：校验完保持暂停/排队，要补下请再点「继续」</li>' +
+        '<li>一次最多 ' + RECHECK_LIMIT + ' 个，避免同时抢磁盘</li>' +
+      '</ul>';
+    $('#mChkWrap').hidden = true;
+    $('#mOk').className = 'primary';
+    $('#mOk').textContent = '确认重新校验';
+    $('#modal').hidden = false;
+    const done = (ok) => {
+      $('#modal').hidden = true;
+      $('#mOk').onclick = null; $('#mCancel').onclick = null; $('#modal').onclick = null;
+      resolve({ok});
+    };
+    $('#mOk').onclick = () => done(true);
+    $('#mCancel').onclick = () => done(false);
+    $('#modal').onclick = e => { if(e.target.id === 'modal') done(false); };
+  });
+}
+
+async function recheck(hashes){
+  hashes = (hashes||[]).filter(h => !CHECKING.has(h));
+  if(!hashes.length) return toast('这些种子已在重新校验中', true);
+  if(hashes.length > RECHECK_LIMIT) return toast('一次最多重新校验 ' + RECHECK_LIMIT + ' 个种子', true);
+  const r = await askRecheck(hashes);
+  if(!r.ok) return;
+  try {
+    const body = new URLSearchParams({hashes: hashes.join('|')});
+    await api('/api/torrents/recheck', {method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body});
+    const now = Date.now();
+    hashes.forEach(h => CHECKING.set(h, now));
+    EXPAND_HASH = null;
+    toast('已提交重新校验 ' + hashes.length + ' 个种子（不会自动开始下载）');
+    render();
+    startCheckingPoll();
+  } catch(e){ toast('提交失败：' + e.message, true); }
+}
+
+// startCheckingPoll 轮询等待校验结束（state=checking* 消失），结束后自动重扫；
+// 直接复用 load(true, true)，不引入新框架。最多约 30 分钟。
+function startCheckingPoll(){
+  if(POLL_ACTIVE || !CHECKING.size) return;
+  POLL_ACTIVE = true;
+  let round = 0;
+  const tick = async () => {
+    POLL_TIMER = null;
+    if(!CHECKING.size){ POLL_ACTIVE = false; return; }
+    round++;
+    try { await load(true, true); } catch(e) {}
+    const items = (REP && REP.items) || [];
+    let still = false;
+    const finished = [];
+    for(const [h, startedAt] of Array.from(CHECKING.entries())){
+      const it = items.find(x => x.hash === h);
+      if(it && /^checking/i.test(it.state || '')){ still = true; continue; }
+      // 刚提交时 qbit 可能还没切到 checking，给 15 秒宽限
+      if(Date.now() - startedAt < 15000){ still = true; continue; }
+      CHECKING.delete(h);
+      if(it) finished.push(it.name);
+    }
+    render();
+    if(finished.length){
+      toast('校验完成：' + finished.slice(0,2).join('、') + (finished.length > 2 ? ' 等 ' + finished.length + ' 个' : '') + '，已重新扫描');
+    }
+    if(still && round < 120) POLL_TIMER = setTimeout(tick, 15000);
+    else POLL_ACTIVE = false;
+  };
+  POLL_TIMER = setTimeout(tick, 8000);
 }
 
 async function act(kind, hashes){
@@ -359,6 +496,7 @@ $('#rows').addEventListener('click', e => {
   const ex = e.target.closest('button[data-expand]');
   if(ex){ const h = ex.dataset.expand; EXPAND_HASH = (EXPAND_HASH === h ? null : h); render(); return; }
   const b = e.target.closest('button[data-act]'); if(!b) return;
+  if(b.dataset.act === 'recheck'){ recheck([b.dataset.h]); return; }
   act(b.dataset.act, [b.dataset.h]);
 });
 $('#rows').addEventListener('change', e => {
