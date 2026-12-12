@@ -926,29 +926,50 @@ function applyCols(){
 }
 
 // shiftWidths：拖动某列时让「相邻列」互相让步（经典表头拖拽模型）
-// - 变宽：从右侧列依次借（借到最小宽度为止），借不够才让总宽变宽（出现横向滚动）
-// - 变窄：把空间还给右侧列，总宽不变
+// - 变宽：从右侧列依次借（每列借到 COL_MIN 为止），都借光了总宽才变宽（出现横向滚动）
+// - 变窄：腾出的空间先「偿还溢出」——总宽先被收回到容器宽；回到容器宽（或本来就装得下）后，
+//   剩余空间才还给右侧邻列。否则一旦溢出，往回拖只会把空间继续塞给邻列，总宽永远收不回来。
 // 这样不会出现「一动就超出屏幕」，名称列也能正常左右拖动。
+function colSum(){
+  let s = 0;
+  COL_ORDER.forEach(k => { s += COLW[k]; });
+  return s;
+}
+
+function colAvail(){
+  const wrap = $('#tableWrap');
+  return wrap ? (wrap.clientWidth || 0) : 0;
+}
+
 function shiftWidths(key, newW){
   const i = COL_ORDER.indexOf(key);
   if(i < 0) return;
   const from = COLW[key];
   const to = Math.max(COL_MIN[key], Math.round(newW));
   if(to === from) return;
-  let need = to - from;      // >0 需要从别人那里借；<0 需要还回去
+  const over0 = colSum() - colAvail();   // 拖动前的溢出差额（必须先量，再改本列宽）
+  let back = from - to;      // >0 = 本列变窄腾出的空间；<0 = 本列要变宽的量
   COLW[key] = to;
-  for(let h = 1; h < COL_ORDER.length && need !== 0; h++){
-    const k = COL_ORDER[(i + h) % COL_ORDER.length];
-    if(k === key) continue;
-    if(need > 0){
+  if(back < 0){
+    // 变宽：从右侧列依次借（不低于各自 COL_MIN），借不够的部分就让总宽增加
+    let need = -back;
+    for(let h = 1; h < COL_ORDER.length && need > 0; h++){
+      const k = COL_ORDER[(i + h) % COL_ORDER.length];
+      if(k === key) continue;
       const can = Math.max(0, COLW[k] - COL_MIN[k]);   // 该列还能让出多少
       const take = Math.min(can, need);
       COLW[k] -= take; need -= take;
-    } else {
-      COLW[k] += -need; need = 0;                      // 还空间：一次给够
     }
+    // need 仍有剩余 = 所有可让的列都到最小了 → 允许总宽超出容器（横向滚动）
+    return;
   }
-  // need 仍有剩余 = 所有可让的列都到最小了 → 允许总宽超出容器（横向滚动）
+  // 变窄：先把溢出偿还掉（总宽收缩回容器宽），偿还不了的才还给右侧邻列
+  if(colAvail() > 0 && over0 > 0) back = Math.max(0, back - Math.min(over0, back));
+  for(let h = 1; h < COL_ORDER.length && back > 0; h++){
+    const k = COL_ORDER[(i + h) % COL_ORDER.length];
+    if(k === key) continue;
+    COLW[k] += back; back = 0;    // 剩余空间还给右侧邻列（总宽保持不变）
+  }
 }
 
 function bindGrips(){
