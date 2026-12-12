@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -75,6 +76,9 @@ type torrentFile struct {
 	Name     string  `json:"name"`
 	Size     int64   `json:"size"`
 	Progress float64 `json:"progress"`
+	// Priority 是 qBittorrent 的文件优先级：0 = 不下载，1 = 普通，6/7 = 高/最高。
+	// 补齐（B-002）要靠它找出「历史遗留的不下载」，所以必须解析。
+	Priority int `json:"priority"`
 }
 
 type missingFile struct {
@@ -83,19 +87,22 @@ type missingFile struct {
 }
 
 type item struct {
-	Hash         string        `json:"hash"`
-	Name         string        `json:"name"`
-	State        string        `json:"state"`
-	Category     string        `json:"category"`
-	Progress     float64       `json:"progress"`
-	Size         int64         `json:"size"`
-	SavePath     string        `json:"savePath"`
-	FileCount    int           `json:"fileCount"`
-	MissingCount int           `json:"missingCount"`
-	MissingBytes int64         `json:"missingBytes"`
-	MissingFiles []missingFile `json:"missingFiles,omitempty"`
-	Severity     string        `json:"severity"` // ok | partial | zombie | incomplete | unknown
-	ContentPath  string        `json:"contentPath"`
+	Hash      string  `json:"hash"`
+	Name      string  `json:"name"`
+	State     string  `json:"state"`
+	Category  string  `json:"category"`
+	Progress  float64 `json:"progress"`
+	Size      int64   `json:"size"`
+	SavePath  string  `json:"savePath"`
+	FileCount int     `json:"fileCount"`
+	// DisabledCount 是 priority == 0（qBittorrent 里被设为「不下载」）的文件数。
+	// 这类文件即使重新校验也不会下载，补齐前必须先把优先级恢复成 1（B-002）。
+	DisabledCount int           `json:"disabledCount"`
+	MissingCount  int           `json:"missingCount"`
+	MissingBytes  int64         `json:"missingBytes"`
+	MissingFiles  []missingFile `json:"missingFiles,omitempty"`
+	Severity      string        `json:"severity"` // ok | partial | zombie | incomplete | unknown
+	ContentPath   string        `json:"contentPath"`
 }
 
 type report struct {
@@ -367,6 +374,9 @@ func buildReport(ctx context.Context) *report {
 			root := resolvePath(t.SavePath)
 			it.FileCount = len(files)
 			for _, f := range files {
+				if f.Priority == 0 {
+					it.DisabledCount++
+				}
 				p := filepath.Join(root, filepath.FromSlash(f.Name))
 				if _, err := os.Stat(p); err != nil {
 					it.MissingCount++
@@ -478,6 +488,89 @@ func handleTorrentAction(w http.ResponseWriter, r *http.Request, endpoint string
 	cacheRep = nil // 让下一次刷新重新扫描
 	cacheMu.Unlock()
 	writeJSON(w, 200, map[string]string{"ok": "1"})
+}
+
+// fillResult 是单个种子的补齐结果。三步（恢复优先级 / 重新校验 / 开始下载）逐步如实回报，
+// 某一步失败不影响其它种子，整体 HTTP 仍是 200，由前端逐条展示 error（B-002）。
+type fillResult struct {
+	Hash      string `json:"hash"`
+	Files     int    `json:"files"`
+	Rechecked bool   `json:"rechecked"`
+	Started   bool   `json:"started"`
+	Error     string `json:"error"`
+}
+
+// fillTorrent 对单个种子执行完整补齐：filePrio 全部 → 1 → recheck → start。
+// 顺序不能换：不先把「不下载」（priority=0）清掉，recheck 之后缺失文件仍是「不下载」，
+// start 也不会把它下回来；recheck 必须在 start 之前，否则等于拿旧状态直接开下。
+func fillTorrent(ctx context.Context, hash string) fillResult {
+	res := fillResult{Hash: hash}
+	var files []torrentFile
+	if err := qbitGet(ctx, "/api/v2/torrents/files?"+url.Values{"hash": {hash}}.Encode(), &files); err != nil {
+		res.Error = "读取文件列表失败：" + err.Error()
+		return res
+	}
+	res.Files = len(files)
+	if len(files) == 0 {
+		res.Error = "该种子没有文件列表，未做任何改动"
+		return res
+	}
+	// qBittorrent 的 filePrio 用文件在列表里的下标（0..n-1）标识文件。
+	ids := make([]string, len(files))
+	for i := range files {
+		ids[i] = strconv.Itoa(i)
+	}
+	var errs []string
+	if err := qbitPost(ctx, "/api/v2/torrents/filePrio", url.Values{
+		"hash":     {hash},
+		"ids":      {strings.Join(ids, "|")},
+		"priority": {"1"},
+	}); err != nil {
+		errs = append(errs, "恢复文件优先级失败："+err.Error())
+	}
+	if err := qbitPost(ctx, "/api/v2/torrents/recheck", url.Values{"hashes": {hash}}); err != nil {
+		errs = append(errs, "重新校验失败："+err.Error())
+	} else {
+		res.Rechecked = true
+	}
+	if err := qbitPost(ctx, "/api/v2/torrents/start", url.Values{"hashes": {hash}}); err != nil {
+		errs = append(errs, "开始下载失败："+err.Error())
+	} else {
+		res.Started = true
+	}
+	res.Error = strings.Join(errs, "；")
+	return res
+}
+
+// handleFill 是 POST /api/torrents/fill：完整补齐（校验 + 开始下载缺失文件）。
+// 与 /recheck 的区别就是最后那步 start——「补齐」必须真的会下载，否则名不副实。
+func handleFill(w http.ResponseWriter, r *http.Request) {
+	_ = r.ParseForm()
+	hashes, err := parseHashes(r.FormValue("hashes"))
+	if err != nil {
+		writeJSON(w, 400, map[string]string{"error": err.Error()})
+		return
+	}
+	if len(hashes) == 0 {
+		writeJSON(w, 400, map[string]string{"error": "缺少 hashes"})
+		return
+	}
+	if len(hashes) > maxRecheckBatch {
+		writeJSON(w, 400, map[string]string{"error": fmt.Sprintf(
+			"一次最多重新校验 %d 个种子（本次 %d 个），请分批操作；大包重新校验会读全量数据，同时跑多个会拖慢磁盘与带宽",
+			maxRecheckBatch, len(hashes))})
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+	defer cancel()
+	results := make([]fillResult, 0, len(hashes))
+	for _, h := range hashes {
+		results = append(results, fillTorrent(ctx, h))
+	}
+	cacheMu.Lock()
+	cacheRep = nil // 优先级 / 状态都变了，让下一次巡检重新扫描
+	cacheMu.Unlock()
+	writeJSON(w, 200, map[string]any{"ok": "1", "results": results})
 }
 
 // env 读取环境变量，为空则用默认值（便于 Docker/Compose 配置）
@@ -1022,6 +1115,19 @@ func main() {
 		// 只触发重新校验，刻意不调用 /torrents/start：校验完种子保持暂停/排队，
 		// 是否补下由用户在界面上再点「继续」（安全优先，见 B-001 设计）。
 		handleTorrentAction(w, r, "/api/v2/torrents/recheck", url.Values{"hashes": {strings.Join(hashes, "|")}})
+	})
+
+	// 完整补齐（B-002）：filePrio 全部 → 1 → recheck → start，三步如实回报
+	http.HandleFunc("/api/torrents/fill", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, 405, map[string]string{"error": "POST only"})
+			return
+		}
+		if !authOK(r) {
+			writeJSON(w, 403, map[string]string{"error": "token 无效"})
+			return
+		}
+		handleFill(w, r)
 	})
 
 	for name, endpoint := range map[string]string{"pause": "/api/v2/torrents/stop", "resume": "/api/v2/torrents/start"} {

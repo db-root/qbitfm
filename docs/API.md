@@ -56,6 +56,7 @@ HTTP 状态码 `403`。
       "size": 5990000000,
       "savePath": "/vol2/1000/qbit/9kg/日本",
       "fileCount": 1,
+      "disabledCount": 0,
       "missingCount": 1,
       "missingBytes": 5990000000,
       "missingFiles": [
@@ -74,6 +75,7 @@ HTTP 状态码 `403`。
 | 字段 | 说明 |
 |---|---|
 | `severity` | `ok` / `partial` / `zombie` / `incomplete` / `unknown`（判定口径见 [ARCHITECTURE.md](ARCHITECTURE.md#5-分类口径)） |
+| `disabledCount` | 该种子 `priority == 0`（qBittorrent 里被设为「不下载」）的文件数；这类文件重新校验也补不回来，`POST /api/torrents/fill` 会先把它们恢复成 1 |
 | `missingFiles` | 最多 200 条；`missingCount` 是真实缺失数量 |
 | `error` | 非空表示整体失败（例如连不上 qbit），此时 `items` 为空 |
 
@@ -103,9 +105,14 @@ curl -X POST 'http://127.0.0.1:18099/api/torrents/delete?token=xxx' \
 
 ---
 
-## POST /api/torrents/recheck
+## POST /api/torrents/recheck · 强制校验（只校验，不下载）
 
-触发 qBittorrent 重新校验（`/api/v2/torrents/recheck`，form 编码 `hashes=<h1|h2>`），用于「部分缺失」的种子补齐：校验后缺失文件会回到下载队列，但**不会自动开始下载**。
+触发 qBittorrent 重新校验（`/api/v2/torrents/recheck`，form 编码 `hashes=<h1|h2>`），**只校验、不发 start**。
+
+两种用法：
+
+- **强制校验**（本工具界面上的按钮）：对「完好」的种子也跑一次真校验，用来发现「文件在、内容被损坏或被顶替」——巡检只 `stat`，抓不到这类问题。校验期间该种子暂停做种，读全量数据，耗时较长
+- 只想让 qBittorrent 重新核对一遍、**不要开始下载**时也用它（区别于 `/api/torrents/fill`）
 
 `Content-Type: application/x-www-form-urlencoded`
 
@@ -133,6 +140,55 @@ curl -X POST 'http://127.0.0.1:18099/api/torrents/recheck?token=xxx' \
 - **不自动继续**：接口只调 `recheck`，不会调用 `torrents/start`；校验完种子保持暂停/排队，需要补下时由用户显式调用 `/api/torrents/resume`
 - 校验中的种子在 `/api/audit` 里表现为 `state` 以 `checking` 开头（`checkingUP` / `checkingDL` / `checkingResumeData`），前端据此显示「校验中」并在结束后自动重扫
 - 校验会读全量数据，大包耗时较久；PT 站会计入下载量
+
+## POST /api/torrents/fill · 完整补齐（校验 + 开始下载）
+
+**v0.5.0 新增**。这是「补齐」的正身：只改文件优先级 + 校验是不够的，必须真的 `start` 才会把缺失文件下回来。
+
+对每个 hash 依次执行三步（顺序固定，不能换）：
+
+1. `POST /api/v2/torrents/filePrio`：`hash=<h>&ids=<全部文件下标 0..n-1，用竖线分隔>&priority=1`
+   —— 把历史遗留的「不下载」（`priority=0`）全部恢复成普通优先级；不先做这步，校验后缺失文件仍是「不下载」，`start` 也下不回来
+2. `POST /api/v2/torrents/recheck`：`hashes=<h>` —— 校验，让 qBittorrent 重新核对磁盘
+3. `POST /api/v2/torrents/start`：`hashes=<h>` —— 开始下载缺失部分
+
+`Content-Type: application/x-www-form-urlencoded`
+
+| 参数 | 必填 | 说明 |
+|---|---|---|
+| `hashes` | 是 | 多个用竖线分隔；**一次最多 3 个**（服务端硬限制，与 recheck 同一常量与同一文案） |
+
+```bash
+curl -X POST 'http://127.0.0.1:18099/api/torrents/fill?token=xxx' \
+  -d 'hashes=hash1'
+```
+
+响应（**HTTP 200**）：
+
+```json
+{"ok":"1","results":[{"hash":"cccc3333","files":3,"rechecked":true,"started":true,"error":""}]}
+```
+
+| 字段 | 说明 |
+|---|---|
+| `files` | 该种子的文件数（`filePrio` 的 `ids` 就是 `0..files-1`） |
+| `rechecked` / `started` | 该步是否成功（逐步如实回报） |
+| `error` | 空表示全部成功；非空是可读原因，多步失败用「；」连接 |
+
+关键语义：
+
+- **单个种子某一步失败不影响其它种子**，整体 HTTP 仍是 200，由 `results[].error` 反映（前端逐条提示失败项）
+- 全部失败也是 200：这是「批量操作的逐条结果」，不是整体失败；只有**参数非法 / 超过 3 个 / 未鉴权**才不是 200
+- 服务端读不到该种子的文件列表（`/torrents/files` 为空）时**不做任何改动**，`error` 说明原因
+- 成功后 `/api/audit` 缓存失效，下一次巡检反映新的优先级与状态（`disabledCount` 会变 0）
+
+| 情况 | 状态码 | Body |
+|---|---|---|
+| 成功（含逐条失败） | 200 | 见上 |
+| 未鉴权 | 403 | `{"error":"token 无效"}` |
+| 非 POST | 405 | `{"error":"POST only"}` |
+| 缺 `hashes` / hash 格式非法 | 400 | `{"error":"缺少 hashes"}` / `{"error":"hash 格式不合法：\"xxx\""}` |
+| 超过 3 个 | 400 | `{"error":"一次最多重新校验 3 个种子（本次 4 个），请分批操作；…"}` |
 
 ## 连接信息（v0.4.0+）
 

@@ -10,13 +10,15 @@ TORRENTS = [
   {"hash":"cccc3333","name":"缺一集.2025.S01","state":"stalledUP","progress":1.0,"size":2147483648,"save_path":"/vol2/1000/qbit/电视剧","category":"电视剧","content_path":"/vol2/1000/qbit/电视剧/缺一集.2025.S01"},
   {"hash":"dddd4444","name":"正常剧.E01","state":"stalledUP","progress":1.0,"size":734003200,"save_path":"/vol2/1000/qbit/电视剧","category":"电视剧","content_path":"/vol2/1000/qbit/电视剧/正常剧.E01/x.mp4"},
 ]
+# priority: 0 = 不下载，1 = 普通（与真实 qBittorrent 的 /torrents/files 字段一致）。
+# cccc3333 的第 3 个文件预置 priority=0：验证巡检的 disabledCount 与「补齐会把优先级恢复成 1」。
 FILES = {
- "aaaa1111":[{"name":"电影A.2024.1080p/a.mp4","size":1073741824,"progress":1.0}],
- "bbbb2222":[{"name":"僵尸大包.2023/b.mp4","size":5368709120,"progress":1.0}],
- "cccc3333":[{"name":"缺一集.2025.S01/e1.mkv","size":734003200,"progress":1.0},
-             {"name":"缺一集.2025.S01/e2.mkv","size":734003200,"progress":1.0},
-             {"name":"缺一集.2025.S01/e3.mkv","size":679477248,"progress":1.0}],
- "dddd4444":[{"name":"正常剧.E01/x.mp4","size":734003200,"progress":1.0}],
+ "aaaa1111":[{"name":"电影A.2024.1080p/a.mp4","size":1073741824,"progress":1.0,"priority":1}],
+ "bbbb2222":[{"name":"僵尸大包.2023/b.mp4","size":5368709120,"progress":1.0,"priority":1}],
+ "cccc3333":[{"name":"缺一集.2025.S01/e1.mkv","size":734003200,"progress":1.0,"priority":1},
+             {"name":"缺一集.2025.S01/e2.mkv","size":734003200,"progress":1.0,"priority":1},
+             {"name":"缺一集.2025.S01/e3.mkv","size":679477248,"progress":1.0,"priority":0}],
+ "dddd4444":[{"name":"正常剧.E01/x.mp4","size":734003200,"progress":1.0,"priority":1}],
 }
 # 可选：模拟「账号密码登录」模式（MOCK_AUTH=1）。
 # 开启后除 /auth/login 外的接口都要求带 SID Cookie，用来验证客户端的登录/重登逻辑。
@@ -27,8 +29,10 @@ MOCK_VERSION = os.environ.get('MOCK_VERSION', 'v5.3.1')  # 真实 qbit 的 /app/
 VALID_SID = set()   # 已登录的 SID 集合；清空即模拟会话过期
 LOGIN_CALLS = 0
 
-CALLS=[]     # 所有写接口调用记录 [(path, body)]，用于本地验证是否真的发出去了
+CALLS=[]     # 所有写接口调用记录 [(path, body)]，用于本地验证是否真的发出去了（含顺序）
 RECHECKS=[]  # 重新校验记录：[[hash, ...], ...]
+PRIOS=[]     # 文件优先级修改记录：[{"hash":..,"ids":[..],"priority":..}]，验证补齐有没有先恢复优先级
+STARTS=[]    # 开始下载记录：[[hash, ...], ...]，验证补齐有没有真的 start
 
 class H(BaseHTTPRequestHandler):
     def log_message(self,*a): pass
@@ -55,7 +59,8 @@ class H(BaseHTTPRequestHandler):
             return self._json({"ok": 1, "valid": 0, "logins": LOGIN_CALLS})
         # 调试用：查看本进程收到的写接口调用（验证 recheck 的 hashes 与「不自动 resume」）
         if u.path == '/__calls':
-            return self._json({"calls":[{"path":p,"body":b} for p,b in CALLS],"rechecks":RECHECKS})
+            return self._json({"calls":[{"path":p,"body":b} for p,b in CALLS],
+                               "rechecks":RECHECKS,"prios":PRIOS,"starts":STARTS})
         if not self._authed():
             return self._deny()
         if u.path.endswith('/torrents/info'): return self._json(TORRENTS)
@@ -101,12 +106,29 @@ class H(BaseHTTPRequestHandler):
             return self._deny()
         CALLS.append((u.path, body)); print('POST', u.path, body, flush=True)
         form=parse_qs(body)
-        if u.path.endswith('/torrents/recheck'):
+        if u.path.endswith('/torrents/filePrio'):
+            # 与真实 qBittorrent 一致：ids 是文件在列表里的下标，用 | 分隔
+            h = form.get('hash',[''])[0]
+            ids = [int(x) for x in form.get('ids',[''])[0].split('|') if x.strip()!='']
+            try:
+                pri = int(form.get('priority',['0'])[0])
+            except ValueError:
+                pri = 0
+            for i in ids:
+                if h in FILES and 0 <= i < len(FILES[h]):
+                    FILES[h][i]['priority'] = pri
+            PRIOS.append({"hash":h,"ids":ids,"priority":pri})
+        elif u.path.endswith('/torrents/recheck'):
             # 只切状态、不自动开始下载：真实 qbit 也是校验完回到原状态
             hashes=[h for h in form.get('hashes',[''])[0].split('|') if h]
             RECHECKS.append(hashes)
             for t in TORRENTS:
                 if t['hash'] in hashes: t['state']='checkingUP'
+        elif u.path.endswith('/torrents/start'):
+            hashes=[h for h in form.get('hashes',[''])[0].split('|') if h]
+            STARTS.append(hashes)
+            for t in TORRENTS:
+                if t['hash'] in hashes and t['state'].startswith('paused'): t['state']='stalledDL'
         self.send_response(200); self.send_header('Content-Length','0'); self.end_headers()
 
 MOCK_PORT = int(os.environ.get('MOCK_PORT', '18999'))  # 需要同时跑多个 mock 场景时改这个
