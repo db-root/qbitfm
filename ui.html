@@ -40,6 +40,7 @@
   .b-unknown{background:#232733;color:#9aa4bb;border-color:#333a4a}
   .b-incomplete{background:#182338;color:#8fb3ff;border-color:#2a3c5e}
   .b-checking{background:#1b2a3d;color:#9fc4ff;border-color:#2c4567}
+  .b-disabled{background:#3a3418;color:#ffdf7e;border-color:#5b5123}
   .name{min-width:240px;max-width:560px;word-break:break-word}
   .name .mono{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:600px}
   .mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;color:var(--dim)}
@@ -51,6 +52,8 @@
   .dhead code{background:#0c0f14;border:1px solid #232a38;border-radius:6px;padding:2px 6px;font-size:12px;color:#c7d2e6}
   .dactions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:10px;padding-top:10px;border-top:1px dashed #232a38}
   .dactions .dim{font-size:12px}
+  .tip-warn{background:#2b2612;border:1px solid #5b5123;color:#ffdf7e;border-radius:8px;padding:8px 10px;font-size:12px;line-height:1.7;margin-top:10px}
+  .tip-warn b{color:#fff3b8}
   .mini{padding:3px 8px;font-size:12px;border-radius:6px}
   .flist{max-height:260px;overflow:auto;border:1px solid #232a38;border-radius:8px;background:#0e1218;padding:6px 8px}
   .fitem{display:flex;justify-content:space-between;gap:12px;padding:3px 0;border-bottom:1px dashed #1c2331;font-size:12px}
@@ -263,30 +266,46 @@ function fileListHtml(it, limit){
 }
 
 function detailRow(it){
-  return '<tr class="detail-row"><td colspan="7">' +
+  const miss = it.missingFiles || [];
+  let html = '<tr class="detail-row"><td colspan="7">' +
     '<div class="dhead"><span class="dim">保存路径</span> <code>' + escapeHtml(it.savePath||'-') + '</code>' +
-    '<button class="mini" data-copy="' + escapeHtml((it.missingFiles||[]).map(f=>f.path).join('\n')) + '">复制全部缺失路径</button></div>' +
-    fileListHtml(it, 200) +
-    recheckActionHtml(it) +
-    '</td></tr>';
+    (miss.length ? '<button class="mini" data-copy="' + escapeHtml(miss.map(f=>f.path).join('\n')) + '">复制全部缺失路径</button>' : '') +
+    '</div>';
+  html += it.missingCount
+    ? fileListHtml(it, 200)
+    : '<div class="dim">磁盘上文件齐全（本工具只检查文件是否存在，不比对内容）；要确认「文件在、内容被损坏或顶替」，用下面的「强制校验」。</div>';
+  if(it.disabledCount > 0){
+    html += '<div class="tip-warn">该种子有 <b>' + it.disabledCount + '</b> 个文件被设为「不下载」（qBittorrent 文件优先级 = 0）：只重新校验不会把它们下回来。点「重新校验并补齐」会自动恢复全部文件。</div>';
+  }
+  return html + actionHtml(it) + '</td></tr>';
 }
 
-// recheckActionHtml 只给 partial / zombie 生成补下入口，且放在展开的缺失明细区（二级动入口），
-// 不与行内的「删除种子」并排，避免误点（B-001 交互设计）。
-function recheckActionHtml(it){
-  if(it.severity !== 'partial' && it.severity !== 'zombie') return '';
+// actionHtml 按状态给不同的二级动作，全部放在展开的明细区里，
+// 不与行内的「删除种子」并排，避免误点（B-001 交互设计 / B-002 完整补齐）：
+//   partial  → 重新校验并补齐（真会开始下载）
+//   zombie   → 整包重下（文件全缺，等于全量重下）
+//   ok / incomplete / unknown → 强制校验（只校验，不下载）
+function actionHtml(it){
   const checking = isChecking(it);
+  const dis = checking ? ' disabled' : '';
+  if(it.severity === 'partial'){
+    return '<div class="dactions">' +
+      '<button class="primary mini" data-act="fill" data-h="' + it.hash + '"' + dis + '>' +
+        (checking ? '校验中…' : '重新校验并补齐') + '</button>' +
+      '<span class="dim">会校验全量数据并开始下载缺失的 ' + it.missingCount + ' 个文件（' + gb(it.missingBytes) + '）</span>' +
+      '</div>';
+  }
   if(it.severity === 'zombie'){
     return '<div class="dactions">' +
-      '<button class="danger mini" data-act="recheck" data-h="' + it.hash + '"' + (checking ? ' disabled' : '') + '>' +
-        (checking ? '校验中…' : '整包重下（重新校验全部文件）') + '</button>' +
-      '<span class="dim">文件已全部不在磁盘上：校验会重建全部 ' + it.fileCount + ' 个文件，等于全量重下 ' + gb(it.size) + '</span>' +
+      '<button class="danger mini" data-act="fill" data-h="' + it.hash + '"' + dis + '>' +
+        (checking ? '校验中…' : '整包重下') + '</button>' +
+      '<span class="dim">文件已全部缺失，等于全量重下 ' + gb(it.size) + '</span>' +
       '</div>';
   }
   return '<div class="dactions">' +
-    '<button class="primary mini" data-act="recheck" data-h="' + it.hash + '"' + (checking ? ' disabled' : '') + '>' +
-      (checking ? '校验中…' : '重新校验并补齐') + '</button>' +
-    '<span class="dim">重新校验后只补下缺失的 ' + it.missingCount + ' 个文件（' + gb(it.missingBytes) + '），不会自动开始下载</span>' +
+    '<button class="mini" data-act="forcecheck" data-h="' + it.hash + '"' + dis + '>' +
+      (checking ? '校验中…' : '强制校验') + '</button>' +
+    '<span class="dim">只校验不下载，用于抽查内容是否损坏</span>' +
     '</div>';
 }
 
@@ -320,14 +339,14 @@ function render(){
     const open = EXPAND_HASH === it.hash;
     const main = '<tr>'+
       '<td><input type="checkbox" class="sel" data-h="'+it.hash+'" '+checked+'></td>'+
-      '<td>'+badge+'<div class="mono">'+escapeHtml(it.state)+(checking && !/^checking/i.test(it.state||'') ? ' · 已提交' : '')+'</div></td>'+
+      '<td>'+badge+(it.disabledCount > 0 ? '<div style="margin-top:3px"><span class="badge b-disabled" title="qBittorrent 里被设为「不下载」，重新校验也补不回来">已禁用 '+it.disabledCount+' 个文件</span></div>' : '')+'<div class="mono">'+escapeHtml(it.state)+(checking && !/^checking/i.test(it.state||'') ? ' · 已提交' : '')+'</div></td>'+
       '<td class="name">'+highlight(it.name, tokens)+'<div class="mono" title="'+escapeHtml(it.savePath||'')+'">保存于 '+highlight(it.savePath||'-', tokens)+'</div></td>'+
       '<td>'+escapeHtml(it.category||'-')+'</td>'+
       '<td>'+fmt(it.size)+'</td>'+
       '<td>'+(it.missingCount
           ? '<button class="linkbtn" data-expand="'+it.hash+'">'+(open?'收起':'查看 '+it.missingCount+' 个缺失文件')+'</button>'+
             '<div class="mono" style="color:var(--warn);margin-top:2px">'+(checking ? '校验中，完成后自动刷新' : it.missingCount+'/'+it.fileCount+' · '+fmt(it.missingBytes))+'</div>'
-          : '<span class="dim">-</span>')+'</td>'+
+          : '<span class="dim">-</span> <button class="linkbtn" data-expand="'+it.hash+'">'+(open?'收起':'详情')+'</button>')+'</td>'+
       '<td><div class="row">'+
         '<button class="danger" data-act="del" data-h="'+it.hash+'">删除种子</button>'+
         (/paused|stopped/i.test(it.state)
@@ -412,37 +431,19 @@ function isChecking(it){
 // 代价文案里统一用 GB（与服务端字节数直接对应）
 function gb(b){ return ((b||0) / 1073741824).toFixed(2) + ' GB'; }
 
-// askRecheck 二次确认：必须写清代价——总体积、缺失体积、占带宽/磁盘 IO、PT 计入下载量、不自动开始下载
-function askRecheck(hashes){
+// askConfirm 是校验/补齐共用的一次性确认框（复用 #modal，只有文案与按钮不同）。
+// 原则：不管走哪条路径，都必须把「代价」写在用户按下去之前。
+function askConfirm(o){
   return new Promise(resolve => {
-    const items = (REP.items||[]).filter(it => hashes.includes(it.hash));
-    const one = items.length === 1 ? items[0] : null;
-    const totalSize = items.reduce((a, it) => a + (it.size||0), 0);
-    const missSize = items.reduce((a, it) => a + (it.missingBytes||0), 0);
-    const isZombie = one ? one.severity === 'zombie' : items.some(it => it.severity === 'zombie');
-    $('#mTitle').textContent = one
-      ? (isZombie ? '整包重下（重新校验）' : '重新校验并补齐')
-      : ('重新校验 ' + items.length + ' 个种子');
-    const head = one
-      ? '<b>' + escapeHtml(one.name) + '</b><br><span class="mono">' + escapeHtml(one.savePath||'') + '</span>'
-      : '将对以下 ' + items.length + ' 个种子重新校验：<br>' +
-        items.slice(0,8).map(it => '· ' + escapeHtml(it.name)).join('<br>') +
-        (items.length > 8 ? '<br>… 还有 ' + (items.length-8) + ' 个' : '');
-    const cost = isZombie
-      ? '将重新校验 <b>' + gb(totalSize) + '</b>，缺失 <b>' + gb(missSize) + '</b>：文件已全部不在磁盘上，等于<b>整包重下</b>'
-      : '将重新校验 <b>' + gb(totalSize) + '</b>，并补下缺失的 <b>' + gb(missSize) + '</b>' +
-        (one ? '（' + one.missingCount + ' 个文件）' : '');
-    $('#mBody').innerHTML = head +
-      '<div style="margin-top:12px;color:var(--fg)">' + cost + '</div>' +
+    $('#mTitle').textContent = o.title;
+    $('#mBody').innerHTML = o.head +
+      '<div style="margin-top:12px;color:var(--fg)">' + o.cost + '</div>' +
       '<ul style="margin:10px 0 0;padding-left:18px;line-height:1.8">' +
-        '<li>会占用带宽与磁盘 IO：校验要读全量数据，大包可能要几分钟</li>' +
-        '<li>PT 站会计入下载量，影响分享率</li>' +
-        '<li><b>不会自动开始下载</b>：校验完保持暂停/排队，要补下请再点「继续」</li>' +
-        '<li>一次最多 ' + RECHECK_LIMIT + ' 个，避免同时抢磁盘</li>' +
+        o.bullets.map(b => '<li>' + b + '</li>').join('') +
       '</ul>';
     $('#mChkWrap').hidden = true;
-    $('#mOk').className = 'primary';
-    $('#mOk').textContent = '确认重新校验';
+    $('#mOk').className = o.okClass || 'primary';
+    $('#mOk').textContent = o.okText;
     $('#modal').hidden = false;
     const done = (ok) => {
       $('#modal').hidden = true;
@@ -455,11 +456,93 @@ function askRecheck(hashes){
   });
 }
 
-async function recheck(hashes){
+function targetsOf(hashes){ return (REP.items||[]).filter(it => hashes.includes(it.hash)); }
+
+function confirmHead(items){
+  const one = items.length === 1 ? items[0] : null;
+  if(one) return '<b>' + escapeHtml(one.name) + '</b><br><span class="mono">' + escapeHtml(one.savePath||'') + '</span>';
+  return '将对以下 ' + items.length + ' 个种子操作：<br>' +
+    items.slice(0,8).map(it => '· ' + escapeHtml(it.name)).join('<br>') +
+    (items.length > 8 ? '<br>… 还有 ' + (items.length-8) + ' 个' : '');
+}
+
+// askFill 是「完整补齐」的确认框：会真下载，所以必须写明「开始下载」与 PT 计入下载量
+function askFill(hashes){
+  const items = targetsOf(hashes);
+  const one = items.length === 1 ? items[0] : null;
+  const total = items.reduce((a, it) => a + (it.size||0), 0);
+  const miss = items.reduce((a, it) => a + (it.missingBytes||0), 0);
+  const n = items.reduce((a, it) => a + (it.missingCount||0), 0);
+  const zombie = items.some(it => it.severity === 'zombie');
+  return askConfirm({
+    title: one ? (zombie ? '整包重下' : '重新校验并补齐') : ('重新校验并补齐 ' + items.length + ' 个种子'),
+    head: confirmHead(items),
+    cost: '将重新校验 <b>' + gb(total) + '</b> 并<b>开始下载</b>缺失的 <b>' + gb(miss) + '</b>' +
+      (n ? '（' + n + ' 个文件）' : ''),
+    bullets: [
+      '会占用带宽与磁盘 IO：校验要读全量数据，大包可能要几分钟',
+      'PT 站会计入下载量，影响分享率',
+      '会把该种子所有「不下载」（priority=0）的文件恢复成正常优先级',
+      '一次最多 ' + RECHECK_LIMIT + ' 个，避免同时抢磁盘'
+    ],
+    okText: zombie ? '确认整包重下' : '确认校验并补齐',
+    okClass: zombie ? 'danger' : 'primary'
+  });
+}
+
+// askForceCheck 是「强制校验」的确认框：一个字节都不会下载，但会读全量磁盘数据
+function askForceCheck(hashes){
+  const items = targetsOf(hashes);
+  const one = items.length === 1 ? items[0] : null;
+  const total = items.reduce((a, it) => a + (it.size||0), 0);
+  return askConfirm({
+    title: one ? '强制校验' : ('强制校验 ' + items.length + ' 个种子'),
+    head: confirmHead(items),
+    cost: '将读取全部 <b>' + gb(total) + '</b> 数据做校验，耗时较长',
+    bullets: [
+      '<b>不会开始下载</b>：只校验，不发起任何下载',
+      '校验期间该种子暂停做种',
+      '用于抽查「文件在、内容被损坏或被顶替」（本工具平时只检查文件是否存在）',
+      '一次最多 ' + RECHECK_LIMIT + ' 个，避免同时抢磁盘'
+    ],
+    okText: '确认强制校验'
+  });
+}
+
+// fill = 完整补齐（POST /api/torrents/fill：filePrio → recheck → start）。
+// 服务端 200 也可能带逐条 error，这里必须把失败项展示出来，不能只提示成功。
+async function fill(hashes){
   hashes = (hashes||[]).filter(h => !CHECKING.has(h));
-  if(!hashes.length) return toast('这些种子已在重新校验中', true);
-  if(hashes.length > RECHECK_LIMIT) return toast('一次最多重新校验 ' + RECHECK_LIMIT + ' 个种子', true);
-  const r = await askRecheck(hashes);
+  if(!hashes.length) return toast('这些种子已在校验中', true);
+  if(hashes.length > RECHECK_LIMIT) return toast('一次最多补齐 ' + RECHECK_LIMIT + ' 个种子', true);
+  const r = await askFill(hashes);
+  if(!r.ok) return;
+  try {
+    const body = new URLSearchParams({hashes: hashes.join('|')});
+    const resp = await api('/api/torrents/fill', {method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body});
+    const results = (resp && resp.results) || [];
+    const good = results.filter(x => !x.error);
+    const badOne = results.filter(x => x.error);
+    const now = Date.now();
+    good.forEach(x => CHECKING.set(x.hash, now));
+    EXPAND_HASH = null;
+    if(good.length) toast('已提交补齐 ' + good.length + ' 个种子（校验后开始下载缺失文件）');
+    badOne.forEach(x => {
+      const it = (REP.items||[]).find(i => i.hash === x.hash);
+      toast('补齐失败：' + ((it && it.name) || x.hash) + ' — ' + x.error, true);
+    });
+    if(!results.length) toast('服务端没有返回任何结果，请刷新后重试', true);
+    await load(true, true);
+    if(good.length) startCheckingPoll();
+  } catch(e){ toast('提交失败：' + e.message, true); }
+}
+
+// forceCheck = 强制校验（POST /api/torrents/recheck：只校验，不发 start）
+async function forceCheck(hashes){
+  hashes = (hashes||[]).filter(h => !CHECKING.has(h));
+  if(!hashes.length) return toast('这些种子已在校验中', true);
+  if(hashes.length > RECHECK_LIMIT) return toast('一次最多强制校验 ' + RECHECK_LIMIT + ' 个种子', true);
+  const r = await askForceCheck(hashes);
   if(!r.ok) return;
   try {
     const body = new URLSearchParams({hashes: hashes.join('|')});
@@ -467,7 +550,7 @@ async function recheck(hashes){
     const now = Date.now();
     hashes.forEach(h => CHECKING.set(h, now));
     EXPAND_HASH = null;
-    toast('已提交重新校验 ' + hashes.length + ' 个种子（不会自动开始下载）');
+    toast('已提交强制校验 ' + hashes.length + ' 个种子（不会开始下载）');
     render();
     startCheckingPoll();
   } catch(e){ toast('提交失败：' + e.message, true); }
@@ -545,7 +628,8 @@ $('#rows').addEventListener('click', e => {
   const ex = e.target.closest('button[data-expand]');
   if(ex){ const h = ex.dataset.expand; EXPAND_HASH = (EXPAND_HASH === h ? null : h); render(); return; }
   const b = e.target.closest('button[data-act]'); if(!b) return;
-  if(b.dataset.act === 'recheck'){ recheck([b.dataset.h]); return; }
+  if(b.dataset.act === 'fill'){ fill([b.dataset.h]); return; }
+  if(b.dataset.act === 'forcecheck'){ forceCheck([b.dataset.h]); return; }
   act(b.dataset.act, [b.dataset.h]);
 });
 $('#rows').addEventListener('change', e => {
