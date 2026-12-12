@@ -52,6 +52,11 @@
   .dactions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:10px;padding-top:10px;border-top:1px dashed #232a38}
   .dactions .dim{font-size:12px}
   .mini{padding:3px 8px;font-size:12px;border-radius:6px}
+  /* 暂停/继续做成有色按钮，默认白字没辨识度 */
+  .btn-pause{background:#3a2f14;border-color:#6b5320;color:#ffd479}
+  .btn-pause:hover{border-color:#8a6b28;background:#463a1a}
+  .btn-resume{background:#14301f;border-color:#2b5c3a;color:#7ee2a8}
+  .btn-resume:hover{border-color:#3b7d4f;background:#183a26}
   .flist{max-height:260px;overflow:auto;border:1px solid #232a38;border-radius:8px;background:#0e1218;padding:6px 8px}
   .fitem{display:flex;justify-content:space-between;gap:12px;padding:3px 0;border-bottom:1px dashed #1c2331;font-size:12px}
   .fitem:last-child{border-bottom:none}
@@ -331,8 +336,8 @@ function render(){
       '<td><div class="row">'+
         '<button class="danger" data-act="del" data-h="'+it.hash+'">删除种子</button>'+
         (/paused|stopped/i.test(it.state)
-          ? '<button data-act="resume" data-h="'+it.hash+'">继续</button>'
-          : '<button data-act="pause" data-h="'+it.hash+'">暂停</button>')+
+          ? '<button class="btn-resume" data-act="resume" data-h="'+it.hash+'">继续</button>'
+          : '<button class="btn-pause" data-act="pause" data-h="'+it.hash+'">暂停</button>')+
       '</div></td>'+
     '</tr>';
     return main + (open ? detailRow(it) : '');
@@ -521,7 +526,21 @@ async function act(kind, hashes){
     const verb = kind==='del' ? '删除' : (kind==='resume' ? '继续' : '暂停');
     toast('已' + verb + ' ' + hashes.length + ' 个种子');
     SEL.clear();
-    await load(true);
+    // 乐观更新：qbit 的 state 切换不是瞬时的（stop/start 返回 200 后还要等它反映到 /torrents/info），
+    // 所以先本地翻转按钮状态，避免"点了暂停按钮还是暂停、必须手动刷新"。
+    if(kind === 'pause' || kind === 'resume'){
+      hashes.forEach(h => {
+        const it = (REP && REP.items || []).find(x => x.hash === h);
+        if(!it) return;
+        if(kind === 'pause' && !/paused|stopped/i.test(it.state)) it.state = 'stoppedUP';
+        if(kind === 'resume' && /paused|stopped/i.test(it.state)) it.state = 'stalledUP';
+      });
+      render();
+    }
+    // 真正状态以 qbit 为准：立即静默重扫一次，再补两次（应对 qbit 状态滞后）
+    await load(true, true).catch(() => {});
+    setTimeout(() => load(true, true).catch(() => {}), 800);
+    setTimeout(() => load(true, true).catch(() => {}), 2500);
   } catch(e){ toast('操作失败：' + e.message, true); }
 }
 

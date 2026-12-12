@@ -128,6 +128,22 @@ systemctl daemon-reload && systemctl enable --now qbitfm
 
 ---
 
+## 连接配置文件放在哪（按安装方式）
+
+界面里保存的 qBittorrent 连接信息写在一个 JSON 文件里，路径默认**按运行环境自适应**（v0.4.1 起）：
+
+| 运行方式 | 默认路径 | 说明 |
+|---|---|---|
+| 容器（Docker / compose） | `/config/qbitfm.json` | 检测到 `/.dockerenv` 时使用；compose 里挂 `./config:/config`（根文件系统只读，这是唯一可写卷）|
+| 二进制 / 普通用户 | `~/.config/qbitfm/config.json` | 遵循 `XDG_CONFIG_HOME`；拿不到用户配置目录时回落 `/etc/qbitfm/config.json` |
+| systemd / 系统级 | 建议显式指定 | `Environment=CONFIG_FILE=/etc/qbitfm/config.json` 或启动参数 `-config` |
+| 飞牛 FPK 包 | 应用数据目录 | 由包内启动脚本设置 `CONFIG_FILE=/vol1/@appdata/qbitfm/config.json` |
+
+优先级：`-config` 参数 > `CONFIG_FILE` 环境变量 > 上表的自适应默认值。
+配置目录不存在或不可写时，界面自动变成只读（只能测试连接、不能保存），服务照常用环境变量运行。
+
+---
+
 ## qBittorrent 鉴权：白名单 vs 账号密码
 
 工具访问 qbit WebUI 有两种方式，二选一即可（都能用，但不要混着排查）：
