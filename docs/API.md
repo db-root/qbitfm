@@ -73,7 +73,7 @@ HTTP 状态码 `403`。
 
 | 字段 | 说明 |
 |---|---|
-| `severity` | `ok` / `partial` / `zombie` / `unknown` |
+| `severity` | `ok` / `partial` / `zombie` / `incomplete` / `unknown`（判定口径见 [ARCHITECTURE.md](ARCHITECTURE.md#5-分类口径)） |
 | `missingFiles` | 最多 200 条；`missingCount` 是真实缺失数量 |
 | `error` | 非空表示整体失败（例如连不上 qbit），此时 `items` 为空 |
 
@@ -85,7 +85,7 @@ HTTP 状态码 `403`。
 
 | 参数 | 必填 | 说明 |
 |---|---|---|
-| `hashes` | 是 | 多个用 `|` 分隔 |
+| `hashes` | 是 | 多个用 `\|` 分隔 |
 | `deleteFiles` | 否 | `true` 时连磁盘文件一起删；默认 `false` |
 
 ```bash
