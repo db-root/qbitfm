@@ -882,10 +882,32 @@ function saveColW(){
 }
 
 // applyCols：把 COLW 写进 <col>，并让表格总宽严格等于各列之和
+let COL_NORMALIZED = false;   // 首次渲染时把历史遗留的列宽收进容器，避免一打开就超宽
+
 function applyCols(){
   const wrap = $('#tableWrap'), tbl = $('#tbl');
   if(!wrap || !tbl) return 0;
   const avail = wrap.clientWidth || 0;
+  if(!COL_NORMALIZED && avail > 0){
+    COL_NORMALIZED = true;
+    let s = 0;
+    COL_ORDER.forEach(k => { s += COLW[k]; });
+    if(s > avail){
+      // 先按比例压缩（观感更接近原来的相对宽度），压到最小宽度的列就不再动
+      const scale = avail / s;
+      COL_ORDER.forEach(k => { COLW[k] = Math.max(COL_MIN[k], Math.round(COLW[k] * scale)); });
+      // 再贪心收敛：从最宽的列开始扣，直到刚好装进容器（都到最小还装不下就允许溢出）
+      let sum2 = 0;
+      COL_ORDER.forEach(k => { sum2 += COLW[k]; });
+      let over = sum2 - avail;
+      while(over > 0){
+        const cand = COL_ORDER.filter(k => COLW[k] > COL_MIN[k]).sort((a, b) => COLW[b] - COLW[a])[0];
+        if(!cand) break;
+        const take = Math.min(over, COLW[cand] - COL_MIN[cand]);
+        COLW[cand] -= take; over -= take;
+      }
+    }
+  }
   // 铺满容器：各列之和 < 容器宽时，多出来的空间给名称列（只在「整体变窄/窗口变宽」时发生）。
   // 注意：拖拽时相邻列会互相让步，总和本来就保持不变，不会走到这里把名称列又拉回去。
   let sum = 0;
