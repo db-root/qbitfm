@@ -888,9 +888,14 @@ function applyCols(){
   let others = 0;
   COL_ORDER.forEach(k => { if(k !== 'name') others += COLW[k]; });
   const avail = wrap.clientWidth || 0;
-  const nameW = (COLW.nameAuto && avail > 0)
+  let nameW = (COLW.nameAuto && avail > 0)
     ? Math.max(COL_MIN.name, avail - others)          // 自适应：吃满容器，但不小于 260
     : Math.max(COL_MIN.name, COLW.name);
+  // 固定宽度模式下，如果各列之和还填不满容器，就让名称列吃掉剩余空白（只增不减），
+  // 这样既不会出现右侧大片空白，也不会阻止「拖宽某列 → 总宽变宽 → 出现横向滚动」。
+  if(!COLW.nameAuto && avail > 0 && (others + nameW) < avail){
+    nameW += (avail - (others + nameW));
+  }
   COLW.name = nameW;
   tbl.querySelectorAll('colgroup col').forEach(c => {
     const k = c.dataset.col;
@@ -926,7 +931,10 @@ function startColDrag(ev, key){
     if(!COL_DRAG.moved && Math.abs(dx) < 1) return;
     COL_DRAG.moved = true;
     const w = Math.max(COL_MIN[key], Math.round(COL_DRAG.startW + dx)); // 最小宽度硬约束
-    if(key === 'name') COLW.nameAuto = false;
+    // 任何一列开始拖拽，都要先关掉「名称列自适应」：
+    // 否则拖宽别的列时，名称列会自动缩回去补差，用户看到的就是「怎么拖总宽都不变」。
+    // 关掉时把名称列冻结在当前渲染宽度，避免第一次拖动时列宽跳一下。
+    if(COLW.nameAuto){ COLW.nameAuto = false; COLW.name = Math.round(COLW.name); }
     COLW[key] = w;
     applyCols();
   };
