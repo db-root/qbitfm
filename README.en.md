@@ -24,16 +24,22 @@ qbitfm answers one question quickly and safely: **which torrents no longer have 
 ## Features
 
 - **Consistency audit**: torrent list × real files, compared file by file; seconds for hundreds of torrents (only `stat`, never reads content)
-- **Three-way classification**
+- **Five-way classification** (evaluated in this order)
+  - `unknown` — file list could not be fetched, or is empty (metadata not ready)
   - `ok` — all files present
-  - `partial` — e.g. one episode missing from a season pack
+  - `incomplete` — progress < 0.999 and the torrent is not paused; missing files are expected here and are **not** reported as damage
   - `zombie` — every file missing; only an empty shell is left
+  - `partial` — anything in between
 - **Missing-file detail**: expand a row to see full paths and sizes, copy all paths in one click (accordion: one row open at a time)
 - **Search**: filter by name / save path / content path / category / missing-file path; space-separated keywords are ANDed, matches highlighted
 - **Delete torrents**: confirmation dialog, **files are kept by default**; tick "also delete files on disk" to remove them too (the option turns red as a warning)
 - **Pause / resume**: triage torrents you intend to repair later
-- **Recheck & refill (v0.2.0)**: from the missing-file detail area, trigger a qBittorrent recheck so missing files go back into the download queue; a heavier "re-download everything" wording is used for zombie rows. The dialog states total size / missing size / bandwidth and disk I/O / private-tracker download accounting, **never auto-starts downloading**, and is capped at 3 torrents per request (enforced server-side)
+- **Recheck & refill (v0.5.0)**: resets every file of that torrent back to priority 1 (clearing any leftover "do not download" flags), rechecks it, and then **actually starts downloading** the missing pieces. Available on `partial` rows and, with heavier wording, on `zombie` rows. The dialog states total size / missing size / bandwidth and disk I/O / private-tracker download accounting. Capped at 3 torrents per request (enforced server-side)
+- **Force recheck (verify only, v0.5.0)**: available on every row — including `ok` ones — to catch *corrupted or replaced* files that a `stat`-only audit cannot see. Reads the whole torrent; **never starts downloading**
+- **Disabled-file awareness**: rows show `N files disabled` when some files have priority 0 (set by you or another tool); refilling restores them automatically
 - **Read-only mount is enough**: file deletion is performed by qBittorrent itself; this tool needs no write access
+- **Browser-side settings (v0.4.x)**: view, test and change the qBittorrent connection (URL / username / password) from the UI — no restart needed. Precedence: config file > environment variables. The access `TOKEN` stays env-only on purpose (so the UI can never lock you out). Passwords are written 0600 and never echoed back by any API or log
+- **Resizable & sortable table (v0.6.0)**: drag any column edge (double-click to reset, widths persisted); click 状态/name/category/size/missing headers to cycle asc → desc → default
 - **Single binary with embedded UI**: no Node/Python runtime, image under ~10 MB
 
 | Screenshots |
@@ -66,7 +72,7 @@ qbitfm answers one question quickly and safely: **which torrents no longer have 
                    ▼                   ▼
         record path + size            count as OK
                              ▼
-              ratio of missing files → ok / partial / zombie
+              classified as unknown / ok / incomplete / zombie / partial
 ```
 
 The subtle part is **path joining**: qBittorrent's `save_path` is the category directory (e.g. `/data/qbit/movies`), while each entry in the file list already contains the torrent's own folder (e.g. `Some.Movie.2023/b.mp4`). Only the concatenation of the two is the real path.
