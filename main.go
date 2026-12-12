@@ -70,7 +70,7 @@ type item struct {
 	MissingCount int           `json:"missingCount"`
 	MissingBytes int64         `json:"missingBytes"`
 	MissingFiles []missingFile `json:"missingFiles,omitempty"`
-	Severity     string        `json:"severity"` // ok | partial | zombie
+	Severity     string        `json:"severity"` // ok | partial | zombie | incomplete | unknown
 	ContentPath  string        `json:"contentPath"`
 }
 
