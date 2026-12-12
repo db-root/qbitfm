@@ -885,24 +885,48 @@ function saveColW(){
 function applyCols(){
   const wrap = $('#tableWrap'), tbl = $('#tbl');
   if(!wrap || !tbl) return 0;
-  let others = 0;
-  COL_ORDER.forEach(k => { if(k !== 'name') others += COLW[k]; });
   const avail = wrap.clientWidth || 0;
-  let nameW = (COLW.nameAuto && avail > 0)
-    ? Math.max(COL_MIN.name, avail - others)          // 自适应：吃满容器，但不小于 260
-    : Math.max(COL_MIN.name, COLW.name);
-  // 固定宽度模式下，如果各列之和还填不满容器，就让名称列吃掉剩余空白（只增不减），
-  // 这样既不会出现右侧大片空白，也不会阻止「拖宽某列 → 总宽变宽 → 出现横向滚动」。
-  if(!COLW.nameAuto && avail > 0 && (others + nameW) < avail){
-    nameW += (avail - (others + nameW));
+  // 铺满容器：各列之和 < 容器宽时，多出来的空间给名称列（只在「整体变窄/窗口变宽」时发生）。
+  // 注意：拖拽时相邻列会互相让步，总和本来就保持不变，不会走到这里把名称列又拉回去。
+  let sum = 0;
+  COL_ORDER.forEach(k => { sum += COLW[k]; });
+  if(avail > 0 && sum < avail){
+    COLW.name += (avail - sum);
+    sum = avail;
   }
-  COLW.name = nameW;
+  COLW.name = Math.max(COL_MIN.name, COLW.name);
   tbl.querySelectorAll('colgroup col').forEach(c => {
     const k = c.dataset.col;
-    c.style.width = ((k === 'name') ? nameW : COLW[k]) + 'px';
+    c.style.width = Math.max(COL_MIN[k], COLW[k]) + 'px';
   });
-  tbl.style.width = (others + nameW) + 'px';
-  return others + nameW;
+  tbl.style.width = sum + 'px';
+  return sum;
+}
+
+// shiftWidths：拖动某列时让「相邻列」互相让步（经典表头拖拽模型）
+// - 变宽：从右侧列依次借（借到最小宽度为止），借不够才让总宽变宽（出现横向滚动）
+// - 变窄：把空间还给右侧列，总宽不变
+// 这样不会出现「一动就超出屏幕」，名称列也能正常左右拖动。
+function shiftWidths(key, newW){
+  const i = COL_ORDER.indexOf(key);
+  if(i < 0) return;
+  const from = COLW[key];
+  const to = Math.max(COL_MIN[key], Math.round(newW));
+  if(to === from) return;
+  let need = to - from;      // >0 需要从别人那里借；<0 需要还回去
+  COLW[key] = to;
+  for(let h = 1; h < COL_ORDER.length && need !== 0; h++){
+    const k = COL_ORDER[(i + h) % COL_ORDER.length];
+    if(k === key) continue;
+    if(need > 0){
+      const can = Math.max(0, COLW[k] - COL_MIN[k]);   // 该列还能让出多少
+      const take = Math.min(can, need);
+      COLW[k] -= take; need -= take;
+    } else {
+      COLW[k] += -need; need = 0;                      // 还空间：一次给够
+    }
+  }
+  // need 仍有剩余 = 所有可让的列都到最小了 → 允许总宽超出容器（横向滚动）
 }
 
 function bindGrips(){
@@ -931,11 +955,7 @@ function startColDrag(ev, key){
     if(!COL_DRAG.moved && Math.abs(dx) < 1) return;
     COL_DRAG.moved = true;
     const w = Math.max(COL_MIN[key], Math.round(COL_DRAG.startW + dx)); // 最小宽度硬约束
-    // 任何一列开始拖拽，都要先关掉「名称列自适应」：
-    // 否则拖宽别的列时，名称列会自动缩回去补差，用户看到的就是「怎么拖总宽都不变」。
-    // 关掉时把名称列冻结在当前渲染宽度，避免第一次拖动时列宽跳一下。
-    if(COLW.nameAuto){ COLW.nameAuto = false; COLW.name = Math.round(COLW.name); }
-    COLW[key] = w;
+    shiftWidths(key, w);   // 相邻列互相让步，总宽尽量保持不变；都到最小了才出现横向滚动
     applyCols();
   };
   const onUp = () => {
@@ -954,8 +974,24 @@ function startColDrag(ev, key){
 // 双击手柄 = 该列恢复默认宽度
 function resetColWidth(key){
   if(!COL_MIN[key]) return;
-  if(key === 'name'){ COLW.nameAuto = true; COLW.name = COL_DEF.name; }
-  else COLW[key] = COL_DEF[key];
+  COLW[key] = COL_DEF[key];
+  // 复位后重新配平：总和不足则补给名称列；超出容器则从最宽的列开始回收（不低于最小宽度）
+  let sum = 0;
+  COL_ORDER.forEach(k => { sum += COLW[k]; });
+  const wrap = $('#tableWrap');
+  const avail = wrap ? wrap.clientWidth : 0;
+  if(avail > 0 && sum < avail){
+    COLW.name += (avail - sum);
+  } else if(avail > 0 && sum > avail){
+    let over = sum - avail;
+    const others = COL_ORDER.filter(k => k !== key).sort((a, b) => COLW[b] - COLW[a]);
+    for(const k of others){
+      if(over <= 0) break;
+      const can = Math.max(0, COLW[k] - COL_MIN[k]);
+      const take = Math.min(can, over);
+      COLW[k] -= take; over -= take;
+    }
+  }
   applyCols(); saveColW();
 }
 
