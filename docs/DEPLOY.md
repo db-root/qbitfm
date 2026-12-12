@@ -24,7 +24,7 @@
 ```yaml
 services:
   qbitfm:
-    image: qbitfm:0.3.0
+    image: qbitfm:0.3.1
     container_name: qbitfm
     restart: unless-stopped
     network_mode: host            # 直接访问 127.0.0.1:10001 的 qbit WebUI
@@ -51,6 +51,46 @@ cd /vol1/1000/docker-compose-file/qbitfm
 docker compose up -d
 curl -s http://127.0.0.1:18099/healthz        # ok
 ```
+
+---
+
+## 方案 A-2：目标机没有 Go 工具链（交叉编译）
+
+NAS / 飞牛这类机器通常不装 Go，而多阶段 Dockerfile 需要联网拉 golang 镜像。两种选择：
+
+**做法一（推荐，最快）**：在开发机交叉编译，只把二进制传过去
+
+~~~bash
+# 开发机（需要 Go 1.22+）
+cd ~/.openclaw/workspace/dev/qbit-audit
+VERSION=0.3.1
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.version=$VERSION" -o /tmp/qbitfm-deploy/qbitfm .
+
+# 传到目标机（先建目录，再传二进制与 runtime Dockerfile）
+ssh root@<NAS-IP> 'mkdir -p /vol1/1000/docker-compose-file/qbitfm'
+scp /tmp/qbitfm-deploy/qbitfm /tmp/qbitfm-deploy/Dockerfile.runtime root@<NAS-IP>:/vol1/1000/docker-compose-file/qbitfm/
+~~~
+
+目标机上（scratch 底包，5～6MB，不需要拉 golang 镜像）：
+
+~~~bash
+cd /vol1/1000/docker-compose-file/qbitfm
+chmod 755 qbitfm && chmod 644 Dockerfile.runtime   # 见下方「飞牛特有坑」
+docker build -f Dockerfile.runtime -t qbitfm:0.3.1 .
+docker compose up -d
+docker logs --tail 3 qbitfm
+# qbitfm 0.3.1（commit none）启动：listen=0.0.0.0:18099 qbit=http://127.0.0.1:10001 token=true qbit-auth=账号密码
+~~~
+
+arm64 机器（部分飞牛 ARM 机型）把 GOARCH 换成 arm64 即可。
+
+**做法二**：目标机能联网时直接 docker build -t qbitfm:0.3.1 .（多阶段，自动拉 golang 镜像）。
+
+### 版本号从哪来
+
+- make build / make release 会自动用 git describe --tags --always --dirty 注入
+- 手工 go build 时用 -ldflags "-X main.version=x.y.z"；不注入则显示 dev
+- 启动日志和 -version 输出都能核对版本，部署完先看一眼
 
 ---
 
@@ -119,7 +159,7 @@ chmod 600 .env      # 别让密码对同机其他用户可读
 ```yaml
 services:
   qbitfm:
-    image: qbitfm:0.3.0
+    image: qbitfm:0.3.1
     container_name: qbitfm
     restart: unless-stopped
     network_mode: host
@@ -167,12 +207,71 @@ location /qbitfm/ {
 ```bash
 # 1) 拉新代码 / 新二进制
 # 2) 重新构建镜像
-docker build -f Dockerfile.runtime -t qbitfm:0.3.0 .
+docker build -f Dockerfile.runtime -t qbitfm:0.3.1 .
 # 3) 改 compose 里的 tag 后滚动更新
 docker compose up -d
 ```
 
 数据全在 qBittorrent 那边，本服务无状态，升级/回滚都不影响种子与文件。
+
+---
+
+## 飞牛（fnOS）特有的坑
+
+| 坑 | 现象 | 处理 |
+|---|---|---|
+| **ZFS 上传文件权限变 000** | scp 传上去的文件是 ----------，docker build 读不到 | 传完立刻 `chmod 755 qbitfm`、`chmod 644 Dockerfile.runtime docker-compose.yaml`，`.env` 用 `chmod 600` |
+| **共享目录权限不是纯 POSIX** | ls -l 看着可读，容器里却读写失败 | fnOS 权限走 system.trim_acl xattr，getfacl 看不到；用容器内实测代替猜：`docker exec <容器> sh -c 'test -w <目录>'` |
+| **保存路径的分类目录不存在** | qbit 任务一直 stalledDL，工具侧看着正常 | qbit 只按 save_path 写，目录要预先建：`mkdir -p <save_path>/<分类>`，并 chown 成 qbit 的 PUID:PGID（linuxserver 默认 1000:1000） |
+| **父目录权限 000** | 连子目录都进不去 | `chmod 775 <父目录>`，否则建了子目录也没用 |
+| **/vol1 与 /vol2 混用** | 工具挂 /vol2，qbit 实际存 /vol1 | 挂载路径必须与 qbit 报告的 save_path 逐字符一致；不一致就上 PATH_MAP |
+
+> 以上几条都是 2026-12-12 在真实飞牛测试机（Debian 12 + Docker 28.5 + qBittorrent 5.3.1）上踩出来的。
+
+---
+
+## 部署后验收清单（逐项打勾）
+
+~~~bash
+TOKEN=$(grep '^TOKEN=' .env | cut -d= -f2)
+
+curl -s http://127.0.0.1:18099/healthz                                     # 期望 ok
+curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18099/api/audit      # 期望 403（鉴权生效）
+curl -s http://127.0.0.1:18099/ | grep -o '<title>[^<]*'                     # 期望 qbitFM · 文件校验工具
+curl -s "http://127.0.0.1:18099/api/audit?token=$TOKEN&refresh=1" \
+  | python3 -c 'import sys,json;d=json.load(sys.stdin);print({k:d.get(k) for k in ("total","ok","partial","zombie","incomplete")}, d.get("error"))'
+docker inspect qbitfm --format 'net={{.HostConfig.NetworkMode}} ro={{.HostConfig.ReadonlyRootfs}}'
+~~~
+
+判读标准：
+
+- /api/audit 的 error 为空，且 total 等于 qbit 里实际种子数
+- 若 partial/zombie 覆盖了全部种子 → **路径没对上**，别急着信结果，先查 PATH_MAP
+- 若 error 提示登录失败 → 看「qBittorrent 鉴权」小节；注意 **qBittorrent 5.x 登录成功返回 204**（本工具 0.3.1 起已适配）
+- 页面能打开但接口 403 → 没带 ?token=，或反代吞了参数
+
+## 日常运维
+
+~~~bash
+docker logs --tail 50 qbitfm      # 启动日志含版本、监听地址、qbit 地址、鉴权方式、PATH_MAP
+docker compose up -d             # 改过环境变量后必须重建容器
+~~~
+
+**改端口**：改 compose 的 LISTEN_ADDR（如 0.0.0.0:18098）→ docker compose up -d。
+
+**换 qbit 地址 / 改密码**：改 .env → docker compose up -d（环境变量不会热生效）。
+
+**生成 TOKEN**：openssl rand -hex 16。
+
+## 回滚 / 卸载
+
+~~~bash
+cd /vol1/1000/docker-compose-file/qbitfm
+docker compose down            # 停并删容器
+docker rmi qbitfm:0.3.1        # 需要时再删镜像（旧 tag 保留即可秒回滚）
+~~~
+
+本服务**无状态**：不写数据库、不落配置到磁盘（.env 是部署时手写的），删容器即完全还原，不影响 qbit 的种子与文件。
 
 ---
 
@@ -187,6 +286,8 @@ docker compose up -d
 | 日志 `来源 IP 已被封禁` | 连续登录失败触发 qbit 封禁：换 IP，或在 qbit 里清掉 ban 后重试 |
 | 删除报 502 | qbit 返回了什么；常见是 hash 不存在或 qbit 版本接口名不同 |
 | 扫描很慢 | 种子数很多或磁盘休眠；可先只挂载需要的分类目录 |
+| 日志 登录失败：HTTP 204 | 0.3.0 及更早只认 200；升级到 0.3.1+（qBittorrent 5.x 登录成功返回 204） |
+| URL 带了 token 仍报 token 无效 | 反代去掉了 query string，或浏览器 localStorage 存了旧 token（清掉重输） |
 
 ---
 
