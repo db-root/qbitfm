@@ -1,25 +1,102 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="dark">
 <head>
 <meta charset="utf-8">
+<script>
+/* 主题白闪的唯一保险：在 <style> 与 <body> 之前同步决定 data-theme。
+   规则：localStorage 有明确选择就以它为准，否则跟随系统 prefers-color-scheme。
+   这段必须保持内联在 head 顶部，且不依赖任何其它脚本。 */
+(function(){
+  try{
+    var t = localStorage.getItem('qbitfmTheme');
+    if(t !== 'dark' && t !== 'light'){
+      t = (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches) ? 'light' : 'dark';
+    }
+    document.documentElement.setAttribute('data-theme', t);
+  }catch(e){ document.documentElement.setAttribute('data-theme', 'dark'); }
+})();
+</script>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>qbitFM · 文件校验工具</title>
 <link rel="icon" type="image/png" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAIRUlEQVR42s1XbYxcVRl+nvecO3d3dvaju122re5MF7cBul+FBalAXESQKoYfJmuMKKhJUT6i+JFgTGGxKF+SaIJ8hh8qBJAaEyIYIEEsJFhC19Y2UQLbhaa07LZ0d2c7szM7c895/XHvbIelJWj84fkzc3Puue9z3vd9nvMc4MOHqf2xjY3nkPIsKbuDINgs5NLknoHLVszmNjxQyA4cnO0ZeubAuvOHautexIjFfzFYC57L5RqstWOkFAAqALUUhchzAIZKvZ/83Fxu8PVKrl9nu8/QUrZP89n++dmeM7fu6N3UAgAKiAJyskAn2rUDgDAML6pUqr9U1UFAQdALQAfVNmNl64rVujnTRvUeRe8cAPGkBgppFYM8sM/Z8ObOyfHHYiCjBtjmCeiJAEjy7JqbmzsWFspbvXfXqnoAiAQ0HkoA+Hy6BXe1drnTg5SZVQ+FeigkJFGBAqAn4EOFDY1F2Zjni9ZuWfPGztdqZfkMtkf1ACyACABMKjXqq9FdqroWUE0+BoWadmOxtbUL32pqQwSPgvcqABpF2EDBtPdoIZAiccx7J4w/30IxJcA5Ce6flcZbeyf/dliT2Ex27sMw7Imi6E7v/aiqAmAEgAIYheK0sLH8ZHt3Q3+QwlF18FClh+8wBm/5SG7NH+HzpQLWBSl/b/uaqfUmWHNMFYvwjkoQatqMRRE46Jja2vH2rofisgIQsd9W9ber+hUAXQLMA7ABiar6sbezfbkcedWUi9QCDEHTQMFjpXn8ZG4ah6KKS9ZIow1vWFjbH80tlu7IkK159V7jumsoYpvE4Cj4bCnT/FURkeu8dw+oai24ACoALMnxVpMaAbC1WcwUSGNUzQoaA5HDhVTqym+8d+DHh6Jq0YKGYGAopqLRfk6MP3CgLX1WnvJoA0SaSENCyur1aFSpdqrfFBbnrxfv/eUJ8igJTpIVUn6q6s87GpVfGgHssYbWX+fJl5qMzReNfSzfunK4fd+uRwS4syMVDDvKEyD2QXjbFueeeRDDweDenZMr9+/9et7YS6uQXWmIKACQUvbqRLkOAJ6J+c0qQE/KtLV244nECKqc33BB5zKRMSehMsdi/hsAeGXjaONMbuC1hWyfP5I9vVLK9ev02sFHQPJPCYAyQCXN3clHwhpLTiQi+v7AFgC6urqa0un06g++uykEgOm1Qzf6tYN6pPuMcinbp1M9Q09Ikv7jykTNJ8xwSHhIwL+yfmP7XPfgQ/PZgd1Ta8++nIlYJe9GqVTqsiOHj+wulUp7Rew1dRQnUHIKUNVFXv3ShHpnJWk81MRJVcMaqNrOp04987MDxcLOJrjN4t1Qmys/NZ0deHx6/UiGgA+MuaNajZ726ntVtUPV3Sciz6OrqwkAxocLJKBCqZKEqkKhEKUIoNGyjNn3JQRQiarfzQA9M84tLsD7vIu0DfgKqgu9GoO+QtVrrB30qnCquDicm+sEoJOlUlxK0vskp6QA8EagqC5T5ROdXoUq1FFgAAoFKKqvVI/Pz8YJU6kTt+IHesFrFKuqj081MBCFVj8kA7WlTUHMcwfAE/DNIilxUe3d5lg0GSW9QwBNJOP++meNRKgqiPhIUQAwAuCkALZhFAowsuZ3C8DRNjFhAygtNGZG9feHIG+OAULgRpLvAEglAlYg8f1yuXwQgHSiMwZCdUqFMukBqlk6hOo4U0shvoxtTgGumdzzx32nDu/s8JWfW5qNeWNu7prc/fhSl3v/ZCaTebFYLP6cZNZae0OlUnk9yYQCkCcBQ2BRa52tACkWBO99vw7wN3U6gOU6MDY2lqwfsXq8cYKTuSkFqL29IQBM9Qz+0OX69Uj3aYvFXJ9O5fpfFhBRrR4J2k2pFNYBWKw5IwK+BuLqp59uiLe9PQIgI3HJqgAQBEEfgBUJAK8YNQSUExOL735i+MJG5390zDv1oPEAlGqTrl06AaGqXdUqXxGR62sG5WogIKAHuwduaTtc2Teb7d8+03v2CAG3HYiymcx6EflzFEX/IDmeQmq9AkJscy+uH8m8lxv4RWO1/BfAr6rE6FUUEBVDEfmOV70fuqSITPgPEDvSIluKzr2g687ZUK6UdlWcQ4pEREHa2Hs2vPvGgb3lhVsETDPOROCg9wG4biLX/4VO5d0Z4owZX1UFFao+LWIJQYHmm0ZV95JsA3BunQ9A/KtZD16p0M6zUulKnw2+OKcRKlCNvJe04tyLGjKXzKgP9lYSuQXQaVMTxdzgpxq8v1egnfM+ihJZk3axpgJOHCO/tnr/nj/Ue8JPE7wNwPmJY4ySTAgANogUH13ZHX6psdnO+QhlVRXAN5EIReSphQIfLMygWQQ3t3ZVB2wqOKqRKqBU9U1irIJYNHLPW0zddPbkeD4u0zInLCKbvdcxAB9L5lzNE1oS17R04MbMSqwyBjPeqYKqqtJiBArCKFCFouS9Y8wd0y4WBXBPydgfrJrc9ULNIRPbHJfRxidMOIXkFgDXqsbgCFBjqUU2CHFTa6e/It0qqopj3jklRWq0JNWouiYRW4VETuSuf61K/+y8HTtKy635ie4F9eJ0DsnbVHFxogiRgYiD9wDspemW6m87Pn7oFJHcjHNQxutEYdvEYB54tRyG31v95vir9bvGsrvA8hHV3YxeU9VLRHgVgf0ArYOKUKyl/P25hfmRiXTbwAzkzoBSaafYDhEbGJZmyS2/6um4YPWb46/WRGt58I8ypA5kO8HbSb5sxW7p7e0N6y3RO7mhDXO5/ofncgMPT502PIDjOiz4HwxzMoAx9UbNB23YqPmol9D/5MJas3BS17BL58VfMSIAcCG2ey6zev+vg/8Gd3DHR7vTtc8AAAAASUVORK5CYII=">
 <style>
-  :root{--bg:#0f1115;--card:#171a21;--line:#252a35;--fg:#e6e9ef;--dim:#8b93a7;--ok:#2ecc71;--warn:#f1c40f;--bad:#e74c3c;--accent:#4f8cff}
+  /* ===== 颜色全部走 CSS 变量：明暗主题只切换变量，规则里不再出现字面色值 ===== */
+  :root{
+    color-scheme:dark;
+    --bg:#0f1115;--card:#171a21;--line:#252a35;--fg:#e6e9ef;--dim:#8b93a7;
+    --ok:#2ecc71;--warn:#f1c40f;--bad:#e74c3c;--accent:#4f8cff;--incomplete:#7ea6ff;
+    --btn-bg:#212836;--btn-bg-h:#26303f;--btn-bd-h:#3a4356;
+    --danger-bg:#3a1f22;--danger-bd:#5b2b2f;--danger-fg:#ff9a9a;--danger-bg-h:#4a2629;
+    --chip-on-bg:#16233d;--th-bg:#1b1f28;--grip:#2e3647;
+    --bd-zombie-bg:#3a1f22;--bd-zombie-fg:#ff9a9a;--bd-zombie-bd:#5b2b2f;
+    --bd-partial-bg:#3a3418;--bd-partial-fg:#ffdf7e;--bd-partial-bd:#5b5123;
+    --bd-ok-bg:#17301f;--bd-ok-fg:#7ee2a8;--bd-ok-bd:#245c3a;
+    --bd-unknown-bg:#232733;--bd-unknown-fg:#9aa4bb;--bd-unknown-bd:#333a4a;
+    --bd-incomplete-bg:#182338;--bd-incomplete-fg:#8fb3ff;--bd-incomplete-bd:#2a3c5e;
+    --bd-checking-bg:#1b2a3d;--bd-checking-fg:#9fc4ff;--bd-checking-bd:#2c4567;
+    --bd-disabled-bg:#3a3418;--bd-disabled-fg:#ffdf7e;--bd-disabled-bd:#5b5123;
+    --err-bg:#3a1f22;--err-bd:#5b2b2f;--err-fg:#ffb3b3;
+    --detail-bg:#12151b;--code-bg:#0c0f14;--code-bd:#232a38;--code-fg:#c7d2e6;--dash:#232a38;
+    --tip-bg:#2b2612;--tip-bd:#5b5123;--tip-fg:#ffdf7e;--tip-strong:#fff3b8;
+    --pause-bg:#3a2f14;--pause-bd:#6b5320;--pause-fg:#ffd479;--pause-bg-h:#463a1a;--pause-bd-h:#8a6b28;
+    --resume-bg:#14301f;--resume-bd:#2b5c3a;--resume-fg:#7ee2a8;--resume-bg-h:#183a26;--resume-bd-h:#3b7d4f;
+    --flist-bg:#0e1218;--flist-bd:#232a38;--fitem-bd:#1c2331;--fpath:#c9d4e6;
+    --input-bg:#141922;--input-bd:#2c3444;--ph:#5f6879;
+    --mark-bg:#3c3f1e;--mark-fg:#ffe98a;
+    --toast-bg:#20293a;--toast-bd:#33405a;--toast-bad-bg:#33222a;--toast-bad-bd:#5b2b2f;
+    --modal-bd:#2c3444;--overlay:rgba(6,8,12,.66);--shadow:0 18px 50px rgba(0,0,0,.55);
+    --chk-bg:#1d2330;--chk-bad-bg:#2c2026;
+    --res-ok:#7ee2a8;--res-bad:#ff9a9a;--focus-ring:rgba(79,140,255,.15);
+  }
+  /* 浅色主题：只覆盖上面这套变量；下面所有规则都只有一份，不再复制样式表。
+     浅色专挑白底上对比度够的深色前景（正文 #1b2130 / 次要 #5b6577 / 红 #b3261e / 绿 #16693c / 琥珀 #7a5200）。 */
+  :root[data-theme="light"]{
+    color-scheme:light;
+    --bg:#f4f6fa;--card:#ffffff;--line:#dde2ea;--fg:#1b2130;--dim:#5b6577;
+    --ok:#178a4c;--warn:#a86a00;--bad:#c62828;--accent:#2563eb;--incomplete:#1d4ed8;
+    --btn-bg:#ffffff;--btn-bg-h:#eef1f7;--btn-bd-h:#b9c2d2;
+    --danger-bg:#fdeceb;--danger-bd:#f0c4c2;--danger-fg:#b3261e;--danger-bg-h:#fadadb;
+    --chip-on-bg:#e7efff;--th-bg:#eef1f7;--grip:#c6cedd;
+    --bd-zombie-bg:#fdeceb;--bd-zombie-fg:#b3261e;--bd-zombie-bd:#f0c4c2;
+    --bd-partial-bg:#fff6dd;--bd-partial-fg:#7a5200;--bd-partial-bd:#ecd28f;
+    --bd-ok-bg:#e9f7ef;--bd-ok-fg:#16693c;--bd-ok-bd:#b7dfc6;
+    --bd-unknown-bg:#eef1f5;--bd-unknown-fg:#4a5568;--bd-unknown-bd:#d8dee7;
+    --bd-incomplete-bg:#eaf1fd;--bd-incomplete-fg:#1d4ed8;--bd-incomplete-bd:#c6d8f7;
+    --bd-checking-bg:#e8f2fe;--bd-checking-fg:#1d4ed8;--bd-checking-bd:#bcd6fb;
+    --bd-disabled-bg:#fff6dd;--bd-disabled-fg:#7a5200;--bd-disabled-bd:#ecd28f;
+    --err-bg:#fdeceb;--err-bd:#f0c4c2;--err-fg:#8f1d16;
+    --detail-bg:#f7f9fc;--code-bg:#f1f4f9;--code-bd:#dbe0e8;--code-fg:#2b3445;--dash:#dde2ea;
+    --tip-bg:#fff8e1;--tip-bd:#f0dcae;--tip-fg:#7a5200;--tip-strong:#5a3d00;
+    --pause-bg:#fff6e0;--pause-bd:#e8cb90;--pause-fg:#7a5200;--pause-bg-h:#ffefc9;--pause-bd-h:#d9b46a;
+    --resume-bg:#e9f7ef;--resume-bd:#b7dfc6;--resume-fg:#16693c;--resume-bg-h:#dcf1e5;--resume-bd-h:#93cdaa;
+    --flist-bg:#fbfcfe;--flist-bd:#e2e7ef;--fitem-bd:#e8ecf3;--fpath:#2b3445;
+    --input-bg:#ffffff;--input-bd:#cfd6e2;--ph:#8b94a6;
+    --mark-bg:#fff1a8;--mark-fg:#6b4a00;
+    --toast-bg:#ffffff;--toast-bd:#d5dbe5;--toast-bad-bg:#fdf1f1;--toast-bad-bd:#f0c4c2;
+    --modal-bd:#dbe1ea;--overlay:rgba(17,24,39,.38);--shadow:0 18px 50px rgba(17,24,39,.22);
+    --chk-bg:#f6f8fc;--chk-bad-bg:#fdf1f1;
+    --res-ok:#16693c;--res-bad:#b3261e;--focus-ring:rgba(37,99,235,.18);
+  }
   *{box-sizing:border-box}
+  html{background:var(--bg)}
   body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue","PingFang SC","Microsoft YaHei",sans-serif}
   header{padding:18px 22px;border-bottom:1px solid var(--line);display:flex;gap:16px;align-items:center;flex-wrap:wrap}
   h1{font-size:16px;margin:0;font-weight:600;letter-spacing:.3px}
   .brand{width:26px;height:26px;border-radius:6px;flex:0 0 auto;display:block}
   .sub{color:var(--dim);font-size:12px}
   .spacer{flex:1}
-  button{background:#212836;color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:7px 12px;font-size:13px;cursor:pointer;white-space:nowrap}
-  button:hover{border-color:#3a4356;background:#26303f}
+  button{background:var(--btn-bg);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:7px 12px;font-size:13px;cursor:pointer;white-space:nowrap}
+  button:hover{border-color:var(--btn-bd-h);background:var(--btn-bg-h)}
   button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
-  button.danger{background:#3a1f22;border-color:#5b2b2f;color:#ff9a9a}
-  button.danger:hover{background:#4a2629}
+  button.danger{background:var(--danger-bg);border-color:var(--danger-bd);color:var(--danger-fg)}
+  button.danger:hover{background:var(--danger-bg-h)}
   button:disabled{opacity:.45;cursor:not-allowed}
+  /* 主题 / 语言按钮：窄一点、图标居中，不抢「刷新」的主按钮地位 */
+  .iconbtn{padding:6px 9px;min-width:38px;font-size:14px;line-height:1.25;text-align:center}
+  /* token 弹窗的输入框（原来写在内联 style 里，改为变量以适配浅色） */
+  .tkinput{width:100%;background:var(--input-bg);border:1px solid var(--modal-bd);color:var(--fg);border-radius:8px;padding:9px 12px;font-size:13px;outline:none}
+  .tkinput:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--focus-ring)}
+  .tkinput::placeholder{color:var(--ph)}
   main{padding:18px 22px 60px}
   .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:16px}
   .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
@@ -27,7 +104,7 @@
   .card .v{font-size:20px;font-weight:600;margin-top:4px}
   .filter{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 12px}
   .chip{padding:5px 10px;border:1px solid var(--line);border-radius:999px;cursor:pointer;font-size:12px;color:var(--dim)}
-  .chip.on{color:var(--fg);border-color:var(--accent);background:#16233d}
+  .chip.on{color:var(--fg);border-color:var(--accent);background:var(--chip-on-bg)}
   /* 列宽可控：table-layout:fixed + <colgroup><col>，外层 .tablewrap 负责横向滚动。
      宽度由 JS(applyCols) 逐列写成 px，表格总宽 = 各列之和（不靠浏览器分配余量），所以列宽精确可控。 */
   /* max-height 让 .tablewrap 成为纵向滚动容器，表头 sticky 才能真正吸顶（否则外层不滚动，sticky 失效） */
@@ -35,7 +112,8 @@
   table{width:100%;border-collapse:collapse;table-layout:fixed;background:var(--card)}
   th,td{padding:9px 10px;border-bottom:1px solid var(--line);text-align:left;font-size:13px;vertical-align:top;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   td.name{white-space:normal}
-  th{color:var(--dim);font-weight:500;font-size:12px;position:sticky;top:0;background:#1b1f28}
+  /* 吸顶表头必须用不透明底色：浅色下用 --th-bg(不透明浅灰)，不能留透明，否则滚动时文字叠字 */
+  th{color:var(--dim);font-weight:500;font-size:12px;position:sticky;top:0;background:var(--th-bg)}
   /* 可排序表头：点击循环 升序→降序→默认；方向用 ▲/▼ + aria-sort 表达 */
   th.sortable{cursor:pointer;user-select:none;padding-right:18px}
   th.sortable:hover{color:var(--fg)}
@@ -43,81 +121,81 @@
   .sort-ind{font-size:9px;margin-left:4px;color:var(--accent)}
   /* 6px 拖拽手柄：绝对定位吸在表头右侧，不占列宽、不参与布局 */
   .grip{position:absolute;top:0;right:0;width:6px;height:100%;cursor:col-resize;user-select:none;touch-action:none;z-index:2}
-  .grip::after{content:'';position:absolute;top:20%;right:2px;width:1px;height:60%;background:#2e3647}
+  .grip::after{content:'';position:absolute;top:20%;right:2px;width:1px;height:60%;background:var(--grip)}
   .grip:hover::after,.grip.dragging::after{background:var(--accent);right:1px;width:2px;height:100%;top:0}
   /* 拖拽期间：禁选中文本、全程 col-resize 光标 */
   body.col-resizing{user-select:none;-webkit-user-select:none;cursor:col-resize}
   body.col-resizing *{cursor:col-resize !important;user-select:none !important}
   tr:last-child td{border-bottom:none}
   .badge{display:inline-block;padding:1px 7px;border-radius:999px;font-size:11px;border:1px solid transparent}
-  .b-zombie{background:#3a1f22;color:#ff9a9a;border-color:#5b2b2f}
-  .b-partial{background:#3a3418;color:#ffdf7e;border-color:#5b5123}
-  .b-ok{background:#17301f;color:#7ee2a8;border-color:#245c3a}
-  .b-unknown{background:#232733;color:#9aa4bb;border-color:#333a4a}
-  .b-incomplete{background:#182338;color:#8fb3ff;border-color:#2a3c5e}
-  .b-checking{background:#1b2a3d;color:#9fc4ff;border-color:#2c4567}
-  .b-disabled{background:#3a3418;color:#ffdf7e;border-color:#5b5123}
+  .b-zombie{background:var(--bd-zombie-bg);color:var(--bd-zombie-fg);border-color:var(--bd-zombie-bd)}
+  .b-partial{background:var(--bd-partial-bg);color:var(--bd-partial-fg);border-color:var(--bd-partial-bd)}
+  .b-ok{background:var(--bd-ok-bg);color:var(--bd-ok-fg);border-color:var(--bd-ok-bd)}
+  .b-unknown{background:var(--bd-unknown-bg);color:var(--bd-unknown-fg);border-color:var(--bd-unknown-bd)}
+  .b-incomplete{background:var(--bd-incomplete-bg);color:var(--bd-incomplete-fg);border-color:var(--bd-incomplete-bd)}
+  .b-checking{background:var(--bd-checking-bg);color:var(--bd-checking-fg);border-color:var(--bd-checking-bd)}
+  .b-disabled{background:var(--bd-disabled-bg);color:var(--bd-disabled-fg);border-color:var(--bd-disabled-bd)}
   .name{min-width:240px;max-width:560px;word-break:break-word}
   .name .mono{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:600px}
   .mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;color:var(--dim)}
-  .err{background:#3a1f22;border:1px solid #5b2b2f;color:#ffb3b3;padding:10px 12px;border-radius:8px;margin-bottom:12px;white-space:pre-wrap}
+  .err{background:var(--err-bg);border:1px solid var(--err-bd);color:var(--err-fg);padding:10px 12px;border-radius:8px;margin-bottom:12px;white-space:pre-wrap}
   .row{display:flex;gap:6px;flex-wrap:nowrap}
   td:nth-child(2) .mono{font-size:11px;opacity:.75}
-  .detail-row td{background:#12151b;border-bottom:1px solid var(--line)}
+  .detail-row td{background:var(--detail-bg);border-bottom:1px solid var(--line)}
   .dhead{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:2px 0 8px;font-size:12px}
-  .dhead code{background:#0c0f14;border:1px solid #232a38;border-radius:6px;padding:2px 6px;font-size:12px;color:#c7d2e6}
-  .dactions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:10px;padding-top:10px;border-top:1px dashed #232a38}
+  .dhead code{background:var(--code-bg);border:1px solid var(--code-bd);border-radius:6px;padding:2px 6px;font-size:12px;color:var(--code-fg)}
+  .dactions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:10px;padding-top:10px;border-top:1px dashed var(--dash)}
   .dactions .dim{font-size:12px}
-  .tip-warn{background:#2b2612;border:1px solid #5b5123;color:#ffdf7e;border-radius:8px;padding:8px 10px;font-size:12px;line-height:1.7;margin-top:10px}
-  .tip-warn b{color:#fff3b8}
+  .tip-warn{background:var(--tip-bg);border:1px solid var(--tip-bd);color:var(--tip-fg);border-radius:8px;padding:8px 10px;font-size:12px;line-height:1.7;margin-top:10px}
+  .tip-warn b{color:var(--tip-strong)}
   .mini{padding:3px 8px;font-size:12px;border-radius:6px}
   /* 暂停/继续做成有色按钮，默认白字没辨识度 */
-  .btn-pause{background:#3a2f14;border-color:#6b5320;color:#ffd479}
-  .btn-pause:hover{border-color:#8a6b28;background:#463a1a}
-  .btn-resume{background:#14301f;border-color:#2b5c3a;color:#7ee2a8}
-  .btn-resume:hover{border-color:#3b7d4f;background:#183a26}
-  .flist{max-height:260px;overflow:auto;border:1px solid #232a38;border-radius:8px;background:#0e1218;padding:6px 8px}
-  .fitem{display:flex;justify-content:space-between;gap:12px;padding:3px 0;border-bottom:1px dashed #1c2331;font-size:12px}
+  .btn-pause{background:var(--pause-bg);border-color:var(--pause-bd);color:var(--pause-fg)}
+  .btn-pause:hover{border-color:var(--pause-bd-h);background:var(--pause-bg-h)}
+  .btn-resume{background:var(--resume-bg);border-color:var(--resume-bd);color:var(--resume-fg)}
+  .btn-resume:hover{border-color:var(--resume-bd-h);background:var(--resume-bg-h)}
+  .flist{max-height:260px;overflow:auto;border:1px solid var(--flist-bd);border-radius:8px;background:var(--flist-bg);padding:6px 8px}
+  .fitem{display:flex;justify-content:space-between;gap:12px;padding:3px 0;border-bottom:1px dashed var(--fitem-bd);font-size:12px}
   .fitem:last-child{border-bottom:none}
-  .fpath{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:#c9d4e6;word-break:break-all}
+  .fpath{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--fpath);word-break:break-all}
   .fsize{color:var(--dim);white-space:nowrap}
   .linkbtn{background:none;border:none;color:var(--accent);padding:0;font-size:13px;cursor:pointer}
   .linkbtn:hover{text-decoration:underline;background:none}
-  .tools{display:flex;align-items:center;gap:10px;flex-wrap:nowrap}
-  #q{background:#141922;border:1px solid var(--line);color:var(--fg);border-radius:999px;padding:7px 14px;font-size:13px;width:clamp(180px,26vw,340px);outline:none}
-  #q:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(79,140,255,.15)}
-  #q::placeholder{color:#5f6879}
-  mark{background:#3c3f1e;color:#ffe98a;padding:0 1px;border-radius:3px}
+  .tools{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  #q{background:var(--input-bg);border:1px solid var(--line);color:var(--fg);border-radius:999px;padding:7px 14px;font-size:13px;width:clamp(180px,26vw,340px);outline:none}
+  #q:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--focus-ring)}
+  #q::placeholder{color:var(--ph)}
+  mark{background:var(--mark-bg);color:var(--mark-fg);padding:0 1px;border-radius:3px}
   #toast{position:fixed;right:18px;bottom:18px;display:flex;flex-direction:column;gap:8px;z-index:9}
-  .t{background:#20293a;border:1px solid #33405a;padding:9px 12px;border-radius:8px;font-size:13px;max-width:420px}
-  .t.bad{border-color:#5b2b2f;background:#33222a}
+  .t{background:var(--toast-bg);border:1px solid var(--toast-bd);padding:9px 12px;border-radius:8px;font-size:13px;max-width:420px;box-shadow:0 6px 18px rgba(0,0,0,.12)}
+  .t.bad{border-color:var(--toast-bad-bd);background:var(--toast-bad-bg)}
   .dim{color:var(--dim)}
   input[type=checkbox]{accent-color:var(--accent)}
-  .modal-bg{position:fixed;inset:0;background:rgba(6,8,12,.66);display:flex;align-items:center;justify-content:center;z-index:20;padding:20px}
+  .modal-bg{position:fixed;inset:0;background:var(--overlay);display:flex;align-items:center;justify-content:center;z-index:20;padding:20px}
   .modal-bg[hidden]{display:none}
-  .modal{background:#171a21;border:1px solid #2c3444;border-radius:12px;padding:18px 20px;max-width:520px;width:100%;box-shadow:0 18px 50px rgba(0,0,0,.55)}
+  .modal{background:var(--card);border:1px solid var(--modal-bd);border-radius:12px;padding:18px 20px;max-width:520px;width:100%;box-shadow:var(--shadow)}
   .modal h3{margin:0 0 10px;font-size:15px}
   .modal .body{color:var(--dim);font-size:13px;line-height:1.6;word-break:break-word;margin-bottom:14px}
   .modal .body b{color:var(--fg);font-weight:600}
-  .chk{display:flex;gap:8px;align-items:flex-start;background:#1d2330;border:1px solid #2c3444;border-radius:8px;padding:10px 12px;font-size:13px;cursor:pointer}
+  .chk{display:flex;gap:8px;align-items:flex-start;background:var(--chk-bg);border:1px solid var(--modal-bd);border-radius:8px;padding:10px 12px;font-size:13px;cursor:pointer}
   .chk small{display:block;color:var(--dim);font-size:12px;margin-top:2px}
-  .chk.warn,.chk:has(input:checked){border-color:#5b2b2f;background:#2c2026}
+  .chk.warn,.chk:has(input:checked){border-color:var(--danger-bd);background:var(--chk-bad-bg)}
   #mChkWrap[hidden]{display:none}
   .mActions{display:flex;gap:8px;justify-content:flex-end;margin-top:16px}
   /* ---- 连接设置（B-003）：独立一套样式与 DOM，不复用 #modal，避免与删除/校验确认框互相污染 ---- */
   .cfg{max-width:560px}
   .cfg .field{margin-bottom:12px}
   .cfg .field>label{display:block;font-size:12px;color:var(--dim);margin-bottom:4px}
-  .cfg input[type=text],.cfg input[type=password]{width:100%;background:#141922;border:1px solid #2c3444;color:var(--fg);border-radius:8px;padding:8px 10px;font-size:13px;outline:none}
-  .cfg input[type=text]:focus,.cfg input[type=password]:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(79,140,255,.15)}
+  .cfg input[type=text],.cfg input[type=password]{width:100%;background:var(--input-bg);border:1px solid var(--modal-bd);color:var(--fg);border-radius:8px;padding:8px 10px;font-size:13px;outline:none}
+  .cfg input[type=text]:focus,.cfg input[type=password]:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--focus-ring)}
   .cfg input:disabled{opacity:.5;cursor:not-allowed}
-  .cfg input::placeholder{color:#5f6879}
-  .cfg .meta{background:#12151b;border:1px solid #232a38;border-radius:8px;padding:9px 11px;font-size:12px;color:var(--dim);line-height:1.8;word-break:break-all}
+  .cfg input::placeholder{color:var(--ph)}
+  .cfg .meta{background:var(--detail-bg);border:1px solid var(--code-bd);border-radius:8px;padding:9px 11px;font-size:12px;color:var(--dim);line-height:1.8;word-break:break-all}
   .cfg .meta b{color:var(--fg);font-weight:600}
-  .cfg .ro{display:none;margin-top:10px;padding:8px 10px;border:1px solid #5b5123;background:#2b2612;color:#ffdf7e;border-radius:8px;font-size:12px;line-height:1.6}
+  .cfg .ro{display:none;margin-top:10px;padding:8px 10px;border:1px solid var(--tip-bd);background:var(--tip-bg);color:var(--tip-fg);border-radius:8px;font-size:12px;line-height:1.6}
   .cfg .res{font-size:12px;margin-top:10px;min-height:18px;color:var(--dim);line-height:1.6;word-break:break-word}
-  .cfg .res.ok{color:#7ee2a8}
-  .cfg .res.bad{color:#ff9a9a}
+  .cfg .res.ok{color:var(--res-ok)}
+  .cfg .res.bad{color:var(--res-bad)}
   .cfg .chkline{display:flex;gap:7px;align-items:center;font-size:12px;color:var(--dim);margin-top:7px;cursor:pointer}
   .cfg .chkline input{accent-color:var(--accent)}
 </style>
@@ -126,35 +204,37 @@
 <header>
   <img class="brand" alt="" src="data:image/png;base64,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">
   <div>
-    <h1>qbitFM · 文件校验工具</h1>
-    <div class="sub" id="sub">读取中…</div>
+    <h1 data-i18n="appTitle">qbitFM · 文件校验工具</h1>
+    <div class="sub" id="sub" data-i18n="subReading">读取中…</div>
   </div>
   <div class="spacer"></div>
   <div class="tools">
-    <input id="q" type="search" placeholder="搜索种子名 / 路径 / 关键字" autocomplete="off">
-    <button id="cfgBtn" title="查看 / 修改 qBittorrent 连接信息">设置</button>
-    <button id="refresh" class="primary">刷新</button>
+    <input id="q" type="search" placeholder="搜索种子名 / 路径 / 关键字" data-i18n-ph="searchPh" autocomplete="off">
+    <button id="themeBtn" class="iconbtn" title="切换明暗主题" data-i18n-title="themeToggle"><span id="themeIcon">☀</span></button>
+    <button id="langBtn" class="iconbtn" title="切换界面语言" data-i18n-title="langToggle"><span id="langLabel">EN</span></button>
+    <button id="cfgBtn" title="查看 / 修改 qBittorrent 连接信息" data-i18n-title="cfgBtnTitle" data-i18n="btnSettings">设置</button>
+    <button id="refresh" class="primary" data-i18n="btnRefresh">刷新</button>
   </div>
 </header>
 <main>
   <div id="err" class="err" style="display:none"></div>
   <div class="cards">
-    <div class="card"><div class="k">种子总数</div><div class="v" id="cTotal">-</div></div>
-    <div class="card"><div class="k">完好</div><div class="v" id="cOk" style="color:var(--ok)">-</div></div>
-    <div class="card"><div class="k">部分缺文件</div><div class="v" id="cPartial" style="color:var(--warn)">-</div></div>
-    <div class="card"><div class="k">整包缺失（僵尸）</div><div class="v" id="cZombie" style="color:var(--bad)">-</div></div>
-    <div class="card"><div class="k">未下完</div><div class="v" id="cIncomplete" style="color:#7ea6ff">-</div></div>
-    <div class="card"><div class="k">僵尸占用体积</div><div class="v" id="cZombieSize">-</div></div>
+    <div class="card"><div class="k" data-i18n="cardTotal">种子总数</div><div class="v" id="cTotal">-</div></div>
+    <div class="card"><div class="k" data-i18n="cardOk">完好</div><div class="v" id="cOk" style="color:var(--ok)">-</div></div>
+    <div class="card"><div class="k" data-i18n="cardPartial">部分缺文件</div><div class="v" id="cPartial" style="color:var(--warn)">-</div></div>
+    <div class="card"><div class="k" data-i18n="cardZombie">整包缺失（僵尸）</div><div class="v" id="cZombie" style="color:var(--bad)">-</div></div>
+    <div class="card"><div class="k" data-i18n="cardIncomplete">未下完</div><div class="v" id="cIncomplete" style="color:var(--incomplete)">-</div></div>
+    <div class="card"><div class="k" data-i18n="cardZombieSize">僵尸占用体积</div><div class="v" id="cZombieSize">-</div></div>
   </div>
   <div class="filter">
-    <span class="chip on" data-f="all">全部</span>
-    <span class="chip" data-f="zombie">整包缺失</span>
-    <span class="chip" data-f="partial">部分缺失</span>
-    <span class="chip" data-f="ok">完好</span>
-    <span class="chip" data-f="incomplete">未下完</span>
-    <span class="chip" data-f="unknown">无法判断</span>
+    <span class="chip on" data-f="all" data-i18n="filterAll">全部</span>
+    <span class="chip" data-f="zombie" data-i18n="sevZombie">整包缺失</span>
+    <span class="chip" data-f="partial" data-i18n="sevPartial">部分缺失</span>
+    <span class="chip" data-f="ok" data-i18n="sevOk">完好</span>
+    <span class="chip" data-f="incomplete" data-i18n="sevIncomplete">未下完</span>
+    <span class="chip" data-f="unknown" data-i18n="sevUnknown">无法判断</span>
     <span class="spacer"></span>
-    <button class="danger" id="bulkDelete">删除全部僵尸种子</button>
+    <button class="danger" id="bulkDelete" data-i18n="bulkDelete">删除全部僵尸种子</button>
   </div>
   <div class="tablewrap" id="tableWrap">
   <table id="tbl">
@@ -168,25 +248,25 @@
       <col data-col="act" style="width:196px">
     </colgroup>
     <thead><tr>
-      <th data-col="check"><input type="checkbox" id="checkAll" aria-label="全选"><span class="grip" data-grip="check" title="拖动调整列宽，双击恢复默认" aria-hidden="true"></span></th>
-      <th data-col="state" class="sortable" data-sort="state" aria-sort="none" tabindex="0">状态<span class="sort-ind" aria-hidden="true"></span><span class="grip" data-grip="state" title="拖动调整列宽，双击恢复默认" aria-hidden="true"></span></th>
-      <th data-col="name" class="sortable" data-sort="name" aria-sort="none" tabindex="0">名称<span class="sort-ind" aria-hidden="true"></span><span class="grip" data-grip="name" title="拖动调整列宽，双击恢复默认" aria-hidden="true"></span></th>
-      <th data-col="cat" class="sortable" data-sort="cat" aria-sort="none" tabindex="0">分类<span class="sort-ind" aria-hidden="true"></span><span class="grip" data-grip="cat" title="拖动调整列宽，双击恢复默认" aria-hidden="true"></span></th>
-      <th data-col="size" class="sortable" data-sort="size" aria-sort="none" tabindex="0">体积<span class="sort-ind" aria-hidden="true"></span><span class="grip" data-grip="size" title="拖动调整列宽，双击恢复默认" aria-hidden="true"></span></th>
-      <th data-col="miss" class="sortable" data-sort="miss" aria-sort="none" tabindex="0">缺失<span class="sort-ind" aria-hidden="true"></span><span class="grip" data-grip="miss" title="拖动调整列宽，双击恢复默认" aria-hidden="true"></span></th>
-      <th data-col="act">操作<span class="grip" data-grip="act" title="拖动调整列宽，双击恢复默认" aria-hidden="true"></span></th>
+      <th data-col="check"><input type="checkbox" id="checkAll" aria-label="全选" data-i18n-title="selectAll"><span class="grip" data-grip="check" title="拖动调整列宽，双击恢复默认" data-i18n-title="gripTitle" aria-hidden="true"></span></th>
+      <th data-col="state" class="sortable" data-sort="state" aria-sort="none" tabindex="0"><span class="lbl" data-i18n="colState">状态</span><span class="sort-ind" aria-hidden="true"></span><span class="grip" data-grip="state" title="拖动调整列宽，双击恢复默认" data-i18n-title="gripTitle" aria-hidden="true"></span></th>
+      <th data-col="name" class="sortable" data-sort="name" aria-sort="none" tabindex="0"><span class="lbl" data-i18n="colName">名称</span><span class="sort-ind" aria-hidden="true"></span><span class="grip" data-grip="name" title="拖动调整列宽，双击恢复默认" data-i18n-title="gripTitle" aria-hidden="true"></span></th>
+      <th data-col="cat" class="sortable" data-sort="cat" aria-sort="none" tabindex="0"><span class="lbl" data-i18n="colCat">分类</span><span class="sort-ind" aria-hidden="true"></span><span class="grip" data-grip="cat" title="拖动调整列宽，双击恢复默认" data-i18n-title="gripTitle" aria-hidden="true"></span></th>
+      <th data-col="size" class="sortable" data-sort="size" aria-sort="none" tabindex="0"><span class="lbl" data-i18n="colSize">体积</span><span class="sort-ind" aria-hidden="true"></span><span class="grip" data-grip="size" title="拖动调整列宽，双击恢复默认" data-i18n-title="gripTitle" aria-hidden="true"></span></th>
+      <th data-col="miss" class="sortable" data-sort="miss" aria-sort="none" tabindex="0"><span class="lbl" data-i18n="colMiss">缺失</span><span class="sort-ind" aria-hidden="true"></span><span class="grip" data-grip="miss" title="拖动调整列宽，双击恢复默认" data-i18n-title="gripTitle" aria-hidden="true"></span></th>
+      <th data-col="act"><span class="lbl" data-i18n="colAct">操作</span><span class="grip" data-grip="act" title="拖动调整列宽，双击恢复默认" data-i18n-title="gripTitle" aria-hidden="true"></span></th>
     </tr></thead>
-    <tbody id="rows"><tr><td colspan="7" class="dim">加载中…</td></tr></tbody>
+    <tbody id="rows"><tr><td colspan="7" class="dim" data-i18n="loading">加载中…</td></tr></tbody>
   </table>
   </div>
 </main>
 <div id="tokenbox" class="modal-bg" hidden>
   <div class="modal" style="max-width:460px">
-    <h3>需要访问令牌</h3>
-    <div class="body">这个页面受 token 保护。请粘贴启动时配置的 <code>TOKEN</code>（容器里通常是 <code>.env</code> 中的值）。</div>
-    <input id="tk" type="text" placeholder="粘贴 token" style="width:100%;background:#141922;border:1px solid #2c3444;color:var(--fg);border-radius:8px;padding:9px 12px;font-size:13px;outline:none">
+    <h3 data-i18n="tokenTitle">需要访问令牌</h3>
+    <div class="body" data-i18n-html="tokenBody">这个页面受 token 保护。请粘贴启动时配置的 <code>TOKEN</code>（容器里通常是 <code>.env</code> 中的值）。</div>
+    <input id="tk" class="tkinput" type="text" placeholder="粘贴 token" data-i18n-ph="tokenPh">
     <div class="mActions">
-      <button id="tkOk" class="primary">保存并刷新</button>
+      <button id="tkOk" class="primary" data-i18n="tokenOk">保存并刷新</button>
     </div>
   </div>
 </div>
@@ -196,42 +276,42 @@
     <div class="body" id="mBody"></div>
     <label class="chk" id="mChkWrap">
       <input type="checkbox" id="mDelFiles">
-      <span>同时删除磁盘文件
-        <small>勾选后 qBittorrent 会把对应的视频/图片文件一起删掉，<b>无法恢复</b></small>
+      <span><span data-i18n="chkDelFiles">同时删除磁盘文件</span>
+        <small data-i18n-html="chkDelFilesHint">勾选后 qBittorrent 会把对应的视频/图片文件一起删掉，<b>无法恢复</b></small>
       </span>
     </label>
     <div class="mActions">
-      <button id="mCancel">取消</button>
+      <button id="mCancel" data-i18n="cancel">取消</button>
       <button class="danger" id="mOk">确认删除</button>
     </div>
   </div>
 </div>
 <div id="cfgModal" class="modal-bg" hidden>
   <div class="modal cfg">
-    <h3>qBittorrent 连接设置</h3>
+    <h3 data-i18n="cfgTitle">qBittorrent 连接设置</h3>
     <div class="field">
-      <label for="cfgUrl">qBittorrent 地址</label>
+      <label for="cfgUrl" data-i18n="cfgUrlLabel">qBittorrent 地址</label>
       <input id="cfgUrl" type="text" placeholder="http://127.0.0.1:10001" autocomplete="off" spellcheck="false">
     </div>
     <div class="field">
-      <label for="cfgUser">用户名（留空 = 按 IP 白名单免登录）</label>
+      <label for="cfgUser" data-i18n="cfgUserLabel">用户名（留空 = 按 IP 白名单免登录）</label>
       <input id="cfgUser" type="text" placeholder="admin" autocomplete="off" spellcheck="false">
     </div>
     <div class="field">
-      <label for="cfgPass">密码</label>
-      <input id="cfgPass" type="password" placeholder="已设置，留空表示不修改" autocomplete="new-password">
-      <label class="chkline"><input type="checkbox" id="cfgClear">清空密码并改用 IP 白名单（用户名一并清空）</label>
+      <label for="cfgPass" data-i18n="cfgPassLabel">密码</label>
+      <input id="cfgPass" type="password" placeholder="已设置，留空表示不修改" data-i18n-ph="cfgPassPhSet" autocomplete="new-password">
+      <label class="chkline"><input type="checkbox" id="cfgClear"><span data-i18n="cfgClearLabel">清空密码并改用 IP 白名单（用户名一并清空）</span></label>
     </div>
     <div class="meta">
-      配置来源：<b id="cfgSource">-</b> · 配置文件：<b id="cfgPath">-</b><br>
-      访问令牌（TOKEN）：<b id="cfgToken">-</b> <span class="dim">（只能通过环境变量修改，界面不提供）</span>
+      <span data-i18n="cfgMetaSource">配置来源：</span><b id="cfgSource">-</b> · <span data-i18n="cfgMetaPath">配置文件：</span><b id="cfgPath">-</b><br>
+      <span data-i18n="cfgMetaToken">访问令牌（TOKEN）：</span><b id="cfgToken">-</b> <span class="dim" data-i18n="cfgMetaTokenNote">（只能通过环境变量修改，界面不提供）</span>
     </div>
     <div class="ro" id="cfgRO"></div>
     <div class="res" id="cfgRes"></div>
     <div class="mActions">
-      <button id="cfgCancel">关闭</button>
-      <button id="cfgTest">测试连接</button>
-      <button id="cfgSave" class="primary">保存</button>
+      <button id="cfgCancel" data-i18n="cfgClose">关闭</button>
+      <button id="cfgTest" data-i18n="cfgTest">测试连接</button>
+      <button id="cfgSave" class="primary" data-i18n="cfgSave">保存</button>
     </div>
   </div>
 </div>
@@ -240,6 +320,359 @@
 const TOKEN = new URLSearchParams(location.search).get('token') || localStorage.getItem('qbitAuditToken') || '';
 if (TOKEN) localStorage.setItem('qbitAuditToken', TOKEN);
 const qs = TOKEN ? ('?token=' + encodeURIComponent(TOKEN)) : '';
+
+// ================= 明暗主题 + 中英文（i18n） =================
+// 主题：所有颜色都在 CSS 变量里，JS 只改 <html data-theme>，绝不逐个改 style。
+// 首次渲染前由 head 顶部的内联脚本决定初值（避免白闪），这里只负责之后的切换与跟随系统。
+const THEME_KEY = 'qbitfmTheme', LANG_KEY = 'qbitfmLang';
+const mqLight = (window.matchMedia ? window.matchMedia('(prefers-color-scheme: light)') : null);
+
+function storedTheme(){ try{ const v = localStorage.getItem(THEME_KEY); return (v === 'dark' || v === 'light') ? v : ''; }catch(e){ return ''; } }
+function systemTheme(){ return (mqLight && mqLight.matches) ? 'light' : 'dark'; }
+function currentTheme(){ return document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark'; }
+
+let LANG = 'zh';
+try { LANG = (localStorage.getItem(LANG_KEY) === 'en') ? 'en' : 'zh'; } catch(e){}
+
+// 所有界面文案的唯一来源。中文是基准语言；en 缺键时回退中文（不会把 key 显示给用户）。
+// 重要：后端返回的错误信息（例如「token 无效」「qBittorrent 登录失败…」）一律原样展示，
+//      不翻译、不截断——错误文案属于后端契约，前端不该猜；要本地化应由后端做 i18n。
+const I18N = {
+  zh: {
+    appTitle: 'qbitFM · 文件校验工具',
+    subReading: '读取中…',
+    searchPh: '搜索种子名 / 路径 / 关键字',
+    btnSettings: '设置',
+    btnRefresh: '刷新',
+    cfgBtnTitle: '查看 / 修改 qBittorrent 连接信息',
+    themeToggle: '切换明暗主题',
+    langToggle: '切换界面语言',
+    cardTotal: '种子总数',
+    cardOk: '完好',
+    cardPartial: '部分缺文件',
+    cardZombie: '整包缺失（僵尸）',
+    cardIncomplete: '未下完',
+    cardZombieSize: '僵尸占用体积',
+    filterAll: '全部',
+    sevZombie: '整包缺失',
+    sevPartial: '部分缺失',
+    sevOk: '完好',
+    sevIncomplete: '未下完',
+    sevUnknown: '无法判断',
+    bulkDelete: '删除全部僵尸种子',
+    colState: '状态', colName: '名称', colCat: '分类', colSize: '体积', colMiss: '缺失', colAct: '操作',
+    selectAll: '全选',
+    gripTitle: '拖动调整列宽，双击恢复默认',
+    loading: '加载中…',
+    scanning: '扫描中…',
+    scanningHint: '正在扫描全部种子与磁盘文件，请稍候…',
+    reqFailed: '请求失败：{msg}',
+    subScan: '扫描时间 {time} · 耗时 {ms} ms',
+    subSearch: ' · 搜索 “{q}” 命中 {n}/{total}',
+    subFilter: ' · 过滤：{f}',
+    emptyRow: '没有符合条件的条目',
+    noDetail: '（没有明细，可能是旧缓存，请点刷新）',
+    moreHidden: '… 还有 {n} 个未列出',
+    savePath: '保存路径',
+    copyAll: '复制全部缺失路径',
+    savedAt: '保存于 {path}',
+    allPresent: '磁盘上文件齐全（本工具只检查文件是否存在，不比对内容）；要确认「文件在、内容被损坏或顶替」，用下面的「强制校验」。',
+    disabledWarnHtml: '该种子有 <b>{n}</b> 个文件被设为「不下载」（qBittorrent 文件优先级 = 0）：只重新校验不会把它们下回来。点「重新校验并补齐」会自动恢复全部文件。',
+    badgeChecking: '校验中',
+    badgeDisabled: '已禁用 {n} 个文件',
+    badgeDisabledTitle: 'qBittorrent 里被设为「不下载」，重新校验也补不回来',
+    stateSubmitted: ' · 已提交',
+    checkingNow: '校验中…',
+    checkingWillRefresh: '校验中，完成后自动刷新',
+    actFill: '重新校验并补齐',
+    actRedownload: '整包重下',
+    actForce: '强制校验',
+    fillHint: '会校验全量数据并开始下载缺失的 {n} 个文件（{gb}）',
+    zombieHint: '文件已全部缺失，等于全量重下 {gb}',
+    forceHint: '只校验不下载，用于抽查内容是否损坏',
+    expandMissing: '查看 {n} 个缺失文件',
+    collapse: '收起',
+    details: '详情',
+    actDelete: '删除种子',
+    actPause: '暂停',
+    actResume: '继续',
+    deleteTitle: '删除种子',
+    deleteTitleN: '删除 {n} 个种子',
+    deleteZombieNote: '该种子文件已全部不在磁盘上',
+    missingFilesHead: '缺失文件（{a}/{b}）：',
+    deleteListHead: '将删除以下 {n} 个种子：',
+    moreItems: '… 还有 {n} 个',
+    confirmHeadN: '将对以下 {n} 个种子操作：',
+    chkDelFiles: '同时删除磁盘文件',
+    chkDelFilesHint: '勾选后 qBittorrent 会把对应的视频/图片文件一起删掉，<b>无法恢复</b>',
+    cancel: '取消',
+    confirmDelete: '确认删除',
+    fillTitleN: '重新校验并补齐 {n} 个种子',
+    fillCost: '将重新校验 <b>{size}</b> 并<b>开始下载</b>缺失的 <b>{miss}</b>{files}',
+    fillCostFiles: '（{n} 个文件）',
+    bBandwidth: '会占用带宽与磁盘 IO：校验要读全量数据，大包可能要几分钟',
+    bPT: 'PT 站会计入下载量，影响分享率',
+    bPrio: '会把该种子所有「不下载」（priority=0）的文件恢复成正常优先级',
+    bLimit: '一次最多 {n} 个，避免同时抢磁盘',
+    okFill: '确认校验并补齐',
+    okRedownload: '确认整包重下',
+    forceTitleN: '强制校验 {n} 个种子',
+    forceCost: '将读取全部 <b>{size}</b> 数据做校验，耗时较长',
+    bNoDownload: '<b>不会开始下载</b>：只校验，不发起任何下载',
+    bPauseSeed: '校验期间该种子暂停做种',
+    bSpotCheck: '用于抽查「文件在、内容被损坏或被顶替」（本工具平时只检查文件是否存在）',
+    okForce: '确认强制校验',
+    toastAlreadyChecking: '这些种子已在校验中',
+    toastFillLimit: '一次最多补齐 {n} 个种子',
+    toastForceLimit: '一次最多强制校验 {n} 个种子',
+    toastFillOk: '已提交补齐 {n} 个种子（校验后开始下载缺失文件）',
+    toastFillFail: '补齐失败：{name} — {err}',
+    toastNoResult: '服务端没有返回任何结果，请刷新后重试',
+    toastSubmitFail: '提交失败：{msg}',
+    toastForceOk: '已提交强制校验 {n} 个种子（不会开始下载）',
+    toastChecked: '校验完成：{names}，已重新扫描',
+    toastCheckedMore: ' 等 {n} 个',
+    toastCopied: '路径已复制',
+    toastCopyFail: '复制失败',
+    toastDeleted: '已删除 {n} 个种子',
+    toastPaused: '已暂停 {n} 个种子',
+    toastResumed: '已继续 {n} 个种子',
+    toastOpFail: '操作失败：{msg}',
+    toastNoZombie: '没有整包缺失的种子',
+    tokenTitle: '需要访问令牌',
+    tokenBody: '这个页面受 token 保护。请粘贴启动时配置的 <code>TOKEN</code>（容器里通常是 <code>.env</code> 中的值）。',
+    tokenPh: '粘贴 token',
+    tokenOk: '保存并刷新',
+    cfgTitle: 'qBittorrent 连接设置',
+    cfgUrlLabel: 'qBittorrent 地址',
+    cfgUserLabel: '用户名（留空 = 按 IP 白名单免登录）',
+    cfgPassLabel: '密码',
+    cfgPassPhSet: '已设置，留空表示不修改',
+    cfgPassPhUnset: '未设置（当前按 IP 白名单访问）',
+    cfgClearLabel: '清空密码并改用 IP 白名单（用户名一并清空）',
+    cfgMetaSource: '配置来源：',
+    cfgMetaPath: '配置文件：',
+    cfgMetaToken: '访问令牌（TOKEN）：',
+    cfgMetaTokenNote: '（只能通过环境变量修改，界面不提供）',
+    cfgClose: '关闭',
+    cfgTest: '测试连接',
+    cfgSave: '保存',
+    cfgBusy: '请求中…',
+    cfgReading: '读取配置中…',
+    cfgReadFail: '读取配置失败：{msg}',
+    cfgSourceFile: '配置文件',
+    cfgSourceEnv: '环境变量',
+    cfgTokenOn: '已启用',
+    cfgTokenOff: '未启用',
+    cfgRO: '配置目录只读：{reason}。这里只能测试连接；要能保存，请给容器挂载可写目录并设置 CONFIG_FILE。',
+    cfgROFallback: '不可写',
+    cfgNeedUrl: '请先填 qBittorrent 地址',
+    cfgTesting: '测试中…',
+    cfgTestOk: '连接成功 · 版本 {v} · 种子 {n} 个 · {auth}',
+    cfgAuthAccount: '账号密码',
+    cfgAuthIP: 'IP 白名单',
+    cfgFail: '失败：{msg}',
+    cfgUnknown: '未知原因',
+    cfgUnknownVersion: '未知',
+    cfgROSaveFail: '配置目录不可写，无法保存',
+    cfgClearConflict: '勾了「清空密码」就不要再填新密码',
+    cfgSaving: '保存中…',
+    cfgSaved: '配置已保存并生效（{v} · 种子 {n} 个）',
+    cfgSavedTestFail: '配置已保存，但连接测试失败：{msg}',
+    cfgSaveFail: '保存失败：{msg}'
+  },
+  en: {
+    appTitle: 'qbitFM · Torrent File Audit',
+    subReading: 'Loading…',
+    searchPh: 'Search name / path / keyword',
+    btnSettings: 'Settings',
+    btnRefresh: 'Refresh',
+    cfgBtnTitle: 'View / edit qBittorrent connection settings',
+    themeToggle: 'Toggle dark / light theme',
+    langToggle: 'Switch interface language',
+    cardTotal: 'Total torrents',
+    cardOk: 'Healthy',
+    cardPartial: 'Partially missing',
+    cardZombie: 'Fully missing (zombie)',
+    cardIncomplete: 'Incomplete',
+    cardZombieSize: 'Zombie disk usage',
+    filterAll: 'All',
+    sevZombie: 'Fully missing',
+    sevPartial: 'Partly missing',
+    sevOk: 'Healthy',
+    sevIncomplete: 'Incomplete',
+    sevUnknown: 'Unknown',
+    bulkDelete: 'Delete all zombie torrents',
+    colState: 'State', colName: 'Name', colCat: 'Category', colSize: 'Size', colMiss: 'Missing', colAct: 'Actions',
+    selectAll: 'Select all',
+    gripTitle: 'Drag to resize column, double-click to reset',
+    loading: 'Loading…',
+    scanning: 'Scanning…',
+    scanningHint: 'Scanning all torrents and disk files, please wait…',
+    reqFailed: 'Request failed: {msg}',
+    subScan: 'Scanned {time} · took {ms} ms',
+    subSearch: ' · search "{q}" matched {n}/{total}',
+    subFilter: ' · filter: {f}',
+    emptyRow: 'No matching entries',
+    noDetail: '(No details — possibly stale cache, please refresh)',
+    moreHidden: '… {n} more not listed',
+    savePath: 'Save path',
+    copyAll: 'Copy all missing paths',
+    savedAt: 'Saved at {path}',
+    allPresent: 'All files exist on disk (this tool only checks existence, not content). To verify that files exist but are corrupted or swapped, use "Force recheck" below.',
+    disabledWarnHtml: 'This torrent has <b>{n}</b> file(s) set to "do not download" (qBittorrent priority = 0): a plain recheck will not bring them back. "Recheck and complete" restores all files automatically.',
+    badgeChecking: 'Checking',
+    badgeDisabled: '{n} file(s) disabled',
+    badgeDisabledTitle: 'Set to "do not download" in qBittorrent; a recheck will not restore them',
+    stateSubmitted: ' · submitted',
+    checkingNow: 'Checking…',
+    checkingWillRefresh: 'Checking, will refresh when done',
+    actFill: 'Recheck and complete',
+    actRedownload: 'Re-download all',
+    actForce: 'Force recheck',
+    fillHint: 'Rechecks all data and starts downloading the {n} missing file(s) ({gb})',
+    zombieHint: 'All files are missing — equivalent to a full re-download of {gb}',
+    forceHint: 'Recheck only, no download — for spot-checking data integrity',
+    expandMissing: 'View {n} missing file(s)',
+    collapse: 'Collapse',
+    details: 'Details',
+    actDelete: 'Delete torrent',
+    actPause: 'Pause',
+    actResume: 'Resume',
+    deleteTitle: 'Delete torrent',
+    deleteTitleN: 'Delete {n} torrents',
+    deleteZombieNote: 'All files of this torrent are missing from disk',
+    missingFilesHead: 'Missing files ({a}/{b}):',
+    deleteListHead: 'The following {n} torrent(s) will be deleted:',
+    moreItems: '… and {n} more',
+    confirmHeadN: 'The following {n} torrent(s) will be affected:',
+    chkDelFiles: 'Also delete files on disk',
+    chkDelFilesHint: 'qBittorrent will delete the corresponding video/image files too — <b>this cannot be undone</b>',
+    cancel: 'Cancel',
+    confirmDelete: 'Delete',
+    fillTitleN: 'Recheck and complete {n} torrents',
+    fillCost: 'Will recheck <b>{size}</b> and <b>start downloading</b> the missing <b>{miss}</b>{files}',
+    fillCostFiles: ' ({n} file(s))',
+    bBandwidth: 'Uses bandwidth and disk IO: a recheck reads all data, large torrents may take minutes',
+    bPT: 'Private trackers count this as download, which affects your ratio',
+    bPrio: 'Restores every "do not download" (priority=0) file of the torrent to normal priority',
+    bLimit: 'At most {n} at a time, to avoid disk contention',
+    okFill: 'Recheck and complete',
+    okRedownload: 'Re-download all',
+    forceTitleN: 'Force recheck {n} torrents',
+    forceCost: 'Will read all <b>{size}</b> of data for verification; this takes a while',
+    bNoDownload: '<b>No download will start</b>: verification only',
+    bPauseSeed: 'The torrent stops seeding while being checked',
+    bSpotCheck: 'Spot-checks "file exists but is corrupted or replaced" (normally this tool only checks existence)',
+    okForce: 'Confirm force recheck',
+    toastAlreadyChecking: 'These torrents are already being checked',
+    toastFillLimit: 'At most {n} torrents can be completed at once',
+    toastForceLimit: 'At most {n} torrents can be force-rechecked at once',
+    toastFillOk: 'Submitted {n} torrent(s) for completion (download starts after the recheck)',
+    toastFillFail: 'Completion failed: {name} — {err}',
+    toastNoResult: 'The server returned no results, please refresh and retry',
+    toastSubmitFail: 'Submit failed: {msg}',
+    toastForceOk: 'Submitted force recheck for {n} torrent(s) (no download)',
+    toastChecked: 'Recheck finished: {names}, rescanning',
+    toastCheckedMore: ' and {n} more',
+    toastCopied: 'Paths copied',
+    toastCopyFail: 'Copy failed',
+    toastDeleted: 'Deleted {n} torrent(s)',
+    toastPaused: 'Paused {n} torrent(s)',
+    toastResumed: 'Resumed {n} torrent(s)',
+    toastOpFail: 'Operation failed: {msg}',
+    toastNoZombie: 'No fully-missing torrents',
+    tokenTitle: 'Access token required',
+    tokenBody: 'This page is protected by a token. Paste the <code>TOKEN</code> configured at startup (usually the value in <code>.env</code> inside the container).',
+    tokenPh: 'Paste token',
+    tokenOk: 'Save and reload',
+    cfgTitle: 'qBittorrent connection',
+    cfgUrlLabel: 'qBittorrent address',
+    cfgUserLabel: 'Username (empty = rely on IP whitelist)',
+    cfgPassLabel: 'Password',
+    cfgPassPhSet: 'Already set — leave blank to keep',
+    cfgPassPhUnset: 'Not set (using IP whitelist)',
+    cfgClearLabel: 'Clear password and use the IP whitelist (username is cleared too)',
+    cfgMetaSource: 'Config source: ',
+    cfgMetaPath: 'Config file: ',
+    cfgMetaToken: 'Access token (TOKEN): ',
+    cfgMetaTokenNote: '(env var only, not editable here)',
+    cfgClose: 'Close',
+    cfgTest: 'Test connection',
+    cfgSave: 'Save',
+    cfgBusy: 'Requesting…',
+    cfgReading: 'Reading configuration…',
+    cfgReadFail: 'Failed to read configuration: {msg}',
+    cfgSourceFile: 'config file',
+    cfgSourceEnv: 'environment variable',
+    cfgTokenOn: 'enabled',
+    cfgTokenOff: 'disabled',
+    cfgRO: 'Config directory is read-only: {reason}. Only connection tests work here; to save, mount a writable directory and set CONFIG_FILE.',
+    cfgROFallback: 'not writable',
+    cfgNeedUrl: 'Please fill in the qBittorrent address first',
+    cfgTesting: 'Testing…',
+    cfgTestOk: 'Connected · version {v} · {n} torrents · {auth}',
+    cfgAuthAccount: 'username and password',
+    cfgAuthIP: 'IP whitelist',
+    cfgFail: 'Failed: {msg}',
+    cfgUnknown: 'unknown reason',
+    cfgUnknownVersion: 'unknown',
+    cfgROSaveFail: 'Config directory is not writable, cannot save',
+    cfgClearConflict: 'Do not enter a new password when "clear password" is checked',
+    cfgSaving: 'Saving…',
+    cfgSaved: 'Configuration saved and applied ({v} · {n} torrents)',
+    cfgSavedTestFail: 'Configuration saved, but the connection test failed: {msg}',
+    cfgSaveFail: 'Save failed: {msg}'
+  }
+};
+
+function t(key, vars){
+  const d = I18N[LANG] || I18N.zh;
+  let s = d[key];
+  if(s == null) s = (I18N.zh[key] != null ? I18N.zh[key] : key);
+  if(vars) s = s.replace(/\{(\w+)\}/g, (m, k) => (vars[k] != null ? String(vars[k]) : m));
+  return s;
+}
+
+// 静态 DOM 的翻译：data-i18n(textContent) / data-i18n-html(innerHTML) / data-i18n-ph(placeholder) / data-i18n-title(title+aria-label)
+function applyI18n(){
+  document.documentElement.lang = (LANG === 'en') ? 'en' : 'zh-CN';
+  document.title = t('appTitle');
+  document.querySelectorAll('[data-i18n]').forEach(el => { el.textContent = t(el.dataset.i18n); });
+  document.querySelectorAll('[data-i18n-html]').forEach(el => { el.innerHTML = t(el.dataset.i18nHtml); });
+  document.querySelectorAll('[data-i18n-ph]').forEach(el => { el.placeholder = t(el.dataset.i18nPh); });
+  document.querySelectorAll('[data-i18n-title]').forEach(el => {
+    const v = t(el.dataset.i18nTitle);
+    el.title = v;
+    if(el.hasAttribute('aria-label')) el.setAttribute('aria-label', v);
+    else el.setAttribute('aria-label', v);
+  });
+}
+
+// 主题应用：只改 <html data-theme>，颜色由 CSS 变量接管；save=true 才写入 localStorage（用户手动选择）
+function applyTheme(mode, save){
+  const m = (mode === 'light') ? 'light' : 'dark';
+  document.documentElement.setAttribute('data-theme', m);
+  if(save){ try{ localStorage.setItem(THEME_KEY, m); }catch(e){} }
+  const ic = $('#themeIcon');
+  if(ic) ic.textContent = (m === 'dark') ? '☀' : '🌙';
+  const btn = $('#themeBtn');
+  if(btn) btn.setAttribute('aria-label', t('themeToggle'));
+}
+
+// 语言切换：不刷新页面，只做「静态 DOM 重译 + 整表重绘」。
+// Q / FILTER / SEL / EXPAND_HASH / SORT / COLW 都是模块级状态，重绘时天然保留，
+// 所以搜索词、筛选、勾选、展开行、排序、列宽都不会丢。
+function setLang(code, save){
+  LANG = (code === 'en') ? 'en' : 'zh';
+  if(save){ try{ localStorage.setItem(LANG_KEY, LANG); }catch(e){} }
+  const lb = $('#langLabel');
+  if(lb) lb.textContent = (LANG === 'zh') ? 'EN' : 'ZH'; // 按钮显示的是「切过去的语言」，避免英文界面里残留中文字形
+  applyI18n();
+  updateSortUI();
+  render();
+}
+
 let REP = null, FILTER = 'all', SEL = new Set(), Q = '';
 
 const $ = s => document.querySelector(s);
@@ -258,8 +691,8 @@ async function api(path, opts){
 
 async function load(force, silent){
   $('#refresh').disabled = !silent;
-  $('#refresh').textContent = (force && !silent) ? '扫描中…' : '刷新';
-  if(force && !silent){ $('#rows').innerHTML = '<tr><td colspan="7" class="dim">正在扫描全部种子与磁盘文件，请稍候…</td></tr>'; }
+  $('#refresh').textContent = (force && !silent) ? t('scanning') : t('btnRefresh');
+  if(force && !silent){ $('#rows').innerHTML = '<tr><td colspan="7" class="dim">' + escapeHtml(t('scanningHint')) + '</td></tr>'; }
   try {
     REP = await api('/api/audit' + (force ? '?refresh=1' : ''));
     $('#err').style.display = 'none';
@@ -277,37 +710,38 @@ async function load(force, silent){
       $('#tokenbox').hidden = false;
       setTimeout(()=>$('#tk').focus(), 50);
     } else {
-      $('#err').style.display='block'; $('#err').textContent = '请求失败：' + e.message;
+      // 注意：e.message 可能来自后端的错误体（中文），这里原样展示、不翻译——后端 i18n 才能给出正确的本地化文案
+      $('#err').style.display='block'; $('#err').textContent = t('reqFailed', {msg: e.message});
     }
   } finally {
-    $('#refresh').disabled = false; $('#refresh').textContent = '刷新';
+    $('#refresh').disabled = false; $('#refresh').textContent = t('btnRefresh');
   }
 }
 
 function fileListHtml(it, limit){
   const fs = it.missingFiles || [];
-  if(!fs.length) return '<div class="dim">（没有明细，可能是旧缓存，请点刷新）</div>';
+  if(!fs.length) return '<div class="dim">' + escapeHtml(t('noDetail')) + '</div>';
   const shown = limit ? fs.slice(0, limit) : fs;
   const more = it.missingCount - shown.length;
   return '<div class="flist">' + shown.map(f =>
       '<div class="fitem"><span class="fpath" title="' + escapeHtml(f.path) + '">' + escapeHtml(f.path) + '</span>' +
       '<span class="fsize">' + fmt(f.size) + '</span></div>'
     ).join('') +
-    (more > 0 ? '<div class="dim" style="padding:6px 0">… 还有 ' + more + ' 个未列出</div>' : '') +
+    (more > 0 ? '<div class="dim" style="padding:6px 0">' + escapeHtml(t('moreHidden', {n: more})) + '</div>' : '') +
     '</div>';
 }
 
 function detailRow(it){
   const miss = it.missingFiles || [];
   let html = '<tr class="detail-row"><td colspan="7">' +
-    '<div class="dhead"><span class="dim">保存路径</span> <code>' + escapeHtml(it.savePath||'-') + '</code>' +
-    (miss.length ? '<button class="mini" data-copy="' + escapeHtml(miss.map(f=>f.path).join('\n')) + '">复制全部缺失路径</button>' : '') +
+    '<div class="dhead"><span class="dim">' + escapeHtml(t('savePath')) + '</span> <code>' + escapeHtml(it.savePath||'-') + '</code>' +
+    (miss.length ? '<button class="mini" data-copy="' + escapeHtml(miss.map(f=>f.path).join('\n')) + '">' + escapeHtml(t('copyAll')) + '</button>' : '') +
     '</div>';
   html += it.missingCount
     ? fileListHtml(it, 200)
-    : '<div class="dim">磁盘上文件齐全（本工具只检查文件是否存在，不比对内容）；要确认「文件在、内容被损坏或顶替」，用下面的「强制校验」。</div>';
+    : '<div class="dim">' + escapeHtml(t('allPresent')) + '</div>';
   if(it.disabledCount > 0){
-    html += '<div class="tip-warn">该种子有 <b>' + it.disabledCount + '</b> 个文件被设为「不下载」（qBittorrent 文件优先级 = 0）：只重新校验不会把它们下回来。点「重新校验并补齐」会自动恢复全部文件。</div>';
+    html += '<div class="tip-warn">' + t('disabledWarnHtml', {n: it.disabledCount}) + '</div>';
   }
   return html + actionHtml(it) + '</td></tr>';
 }
@@ -320,30 +754,38 @@ function detailRow(it){
 function actionHtml(it){
   const checking = isChecking(it);
   const dis = checking ? ' disabled' : '';
+  const label = checking ? t('checkingNow') : '';
   if(it.severity === 'partial'){
     return '<div class="dactions">' +
       '<button class="primary mini" data-act="fill" data-h="' + it.hash + '"' + dis + '>' +
-        (checking ? '校验中…' : '重新校验并补齐') + '</button>' +
-      '<span class="dim">会校验全量数据并开始下载缺失的 ' + it.missingCount + ' 个文件（' + gb(it.missingBytes) + '）</span>' +
+        (checking ? label : t('actFill')) + '</button>' +
+      '<span class="dim">' + t('fillHint', {n: it.missingCount, gb: gb(it.missingBytes)}) + '</span>' +
       '</div>';
   }
   if(it.severity === 'zombie'){
     return '<div class="dactions">' +
       '<button class="danger mini" data-act="fill" data-h="' + it.hash + '"' + dis + '>' +
-        (checking ? '校验中…' : '整包重下') + '</button>' +
-      '<span class="dim">文件已全部缺失，等于全量重下 ' + gb(it.size) + '</span>' +
+        (checking ? label : t('actRedownload')) + '</button>' +
+      '<span class="dim">' + t('zombieHint', {gb: gb(it.size)}) + '</span>' +
       '</div>';
   }
   return '<div class="dactions">' +
     '<button class="mini" data-act="forcecheck" data-h="' + it.hash + '"' + dis + '>' +
-      (checking ? '校验中…' : '强制校验') + '</button>' +
-    '<span class="dim">只校验不下载，用于抽查内容是否损坏</span>' +
+      (checking ? label : t('actForce')) + '</button>' +
+    '<span class="dim">' + t('forceHint') + '</span>' +
     '</div>';
 }
 
+// severity / 筛选状态 → 字典键（表头与徽标共用同一套中文/英文叫法）
+const SEV_KEYS = {zombie:'sevZombie', partial:'sevPartial', ok:'sevOk', unknown:'sevUnknown', incomplete:'sevIncomplete'};
+const FILTER_KEYS = {all:'filterAll', zombie:'sevZombie', partial:'sevPartial', ok:'sevOk', incomplete:'sevIncomplete', unknown:'sevUnknown'};
+
 function render(){
-  if(!REP) return;
-  $('#sub').textContent = '扫描时间 ' + new Date(REP.generatedAt).toLocaleString() + ' · 耗时 ' + REP.tookMs + ' ms' + (FILTER!=='all' ? ' · 过滤：' + FILTER : '');
+  if(!REP){
+    $('#sub').textContent = t('subReading');
+    $('#rows').innerHTML = '<tr><td colspan="7" class="dim">' + escapeHtml(t('loading')) + '</td></tr>';
+    return;
+  }
   $('#cTotal').textContent = REP.total;
   $('#cOk').textContent = REP.ok;
   $('#cPartial').textContent = REP.partial;
@@ -361,30 +803,33 @@ function render(){
   const rows = (REP.items||[]).filter(match);
   sortRows(rows); // 排序作用在「筛选后」的结果上；明细行由 items 顺序驱动，天然跟随主行，不做 DOM 搬行
   const total = REP.items.length;
-  $('#sub').textContent = '扫描时间 ' + new Date(REP.generatedAt).toLocaleString() + ' · 耗时 ' + REP.tookMs + ' ms' +
-    (tokens.length ? ' · 搜索 “' + Q.trim() + '” 命中 ' + rows.length + '/' + total : '') +
-    (FILTER!=='all' ? ' · 过滤：' + FILTER : '');
-  if(!rows.length){ $('#rows').innerHTML = '<tr><td colspan="7" class="dim">没有符合条件的条目</td></tr>'; return; }
+  // 副标题：时间/耗时/搜索命中/过滤全部走字典；日期按界面语言取 locale，数字与体积格式保持不变
+  let sub = t('subScan', { time: new Date(REP.generatedAt).toLocaleString((LANG === 'en') ? 'en-US' : 'zh-CN'), ms: REP.tookMs });
+  if(tokens.length) sub += t('subSearch', { q: Q.trim(), n: rows.length, total });
+  if(FILTER !== 'all') sub += t('subFilter', { f: t(FILTER_KEYS[FILTER] || 'filterAll') });
+  $('#sub').textContent = sub;
+  if(!rows.length){ $('#rows').innerHTML = '<tr><td colspan="7" class="dim">' + escapeHtml(t('emptyRow')) + '</td></tr>'; return; }
   $('#rows').innerHTML = rows.map(it => {
     const checking = isChecking(it);
-    const badge = '<span class="badge b-'+(checking?'checking':it.severity)+'">'+(checking?'校验中':({zombie:'整包缺失',partial:'部分缺失',ok:'完好',unknown:'无法判断',incomplete:'未下完'}[it.severity]||it.severity))+'</span>';
+    const sevKey = SEV_KEYS[it.severity];
+    const badge = '<span class="badge b-'+(checking?'checking':it.severity)+'">'+escapeHtml(checking ? t('badgeChecking') : (sevKey ? t(sevKey) : it.severity))+'</span>';
     const checked = SEL.has(it.hash) ? 'checked' : '';
     const open = EXPAND_HASH === it.hash;
     const main = '<tr>'+
       '<td><input type="checkbox" class="sel" data-h="'+it.hash+'" '+checked+'></td>'+
-      '<td>'+badge+(it.disabledCount > 0 ? '<div style="margin-top:3px"><span class="badge b-disabled" title="qBittorrent 里被设为「不下载」，重新校验也补不回来">已禁用 '+it.disabledCount+' 个文件</span></div>' : '')+'<div class="mono">'+escapeHtml(it.state)+(checking && !/^checking/i.test(it.state||'') ? ' · 已提交' : '')+'</div></td>'+
-      '<td class="name">'+highlight(it.name, tokens)+'<div class="mono" title="'+escapeHtml(it.savePath||'')+'">保存于 '+highlight(it.savePath||'-', tokens)+'</div></td>'+
+      '<td>'+badge+(it.disabledCount > 0 ? '<div style="margin-top:3px"><span class="badge b-disabled" title="'+escapeHtml(t('badgeDisabledTitle'))+'">'+escapeHtml(t('badgeDisabled', {n:it.disabledCount}))+'</span></div>' : '')+'<div class="mono">'+escapeHtml(it.state)+(checking && !/^checking/i.test(it.state||'') ? escapeHtml(t('stateSubmitted')) : '')+'</div></td>'+
+      '<td class="name">'+highlight(it.name, tokens)+'<div class="mono" title="'+escapeHtml(it.savePath||'')+'">'+t('savedAt', {path: highlight(it.savePath||'-', tokens)})+'</div></td>'+
       '<td>'+escapeHtml(it.category||'-')+'</td>'+
       '<td>'+fmt(it.size)+'</td>'+
       '<td>'+(it.missingCount
-          ? '<button class="linkbtn" data-expand="'+it.hash+'">'+(open?'收起':'查看 '+it.missingCount+' 个缺失文件')+'</button>'+
-            '<div class="mono" style="color:var(--warn);margin-top:2px">'+(checking ? '校验中，完成后自动刷新' : it.missingCount+'/'+it.fileCount+' · '+fmt(it.missingBytes))+'</div>'
-          : '<span class="dim">-</span> <button class="linkbtn" data-expand="'+it.hash+'">'+(open?'收起':'详情')+'</button>')+'</td>'+
+          ? '<button class="linkbtn" data-expand="'+it.hash+'">'+(open?escapeHtml(t('collapse')):escapeHtml(t('expandMissing', {n:it.missingCount})))+'</button>'+
+            '<div class="mono" style="color:var(--warn);margin-top:2px">'+(checking ? escapeHtml(t('checkingWillRefresh')) : it.missingCount+'/'+it.fileCount+' · '+fmt(it.missingBytes))+'</div>'
+          : '<span class="dim">-</span> <button class="linkbtn" data-expand="'+it.hash+'">'+(open?escapeHtml(t('collapse')):escapeHtml(t('details')))+'</button>')+'</td>'+
       '<td><div class="row">'+
-        '<button class="danger" data-act="del" data-h="'+it.hash+'">删除种子</button>'+
+        '<button class="danger" data-act="del" data-h="'+it.hash+'">'+escapeHtml(t('actDelete'))+'</button>'+
         (/paused|stopped/i.test(it.state)
-          ? '<button class="btn-resume" data-act="resume" data-h="'+it.hash+'">继续</button>'
-          : '<button class="btn-pause" data-act="pause" data-h="'+it.hash+'">暂停</button>')+
+          ? '<button class="btn-resume" data-act="resume" data-h="'+it.hash+'">'+escapeHtml(t('actResume'))+'</button>'
+          : '<button class="btn-pause" data-act="pause" data-h="'+it.hash+'">'+escapeHtml(t('actPause'))+'</button>')+
       '</div></td>'+
     '</tr>';
     return main + (open ? detailRow(it) : '');
@@ -618,17 +1063,17 @@ function askDelete(hashes){
   return new Promise(resolve => {
     const items = (REP.items||[]).filter(it => hashes.includes(it.hash));
     const one = items.length === 1 ? items[0] : null;
-    $('#mTitle').textContent = one ? '删除种子' : ('删除 ' + items.length + ' 个种子');
+    $('#mTitle').textContent = one ? t('deleteTitle') : t('deleteTitleN', {n: items.length});
     $('#mBody').innerHTML = one
       ? '<b>' + escapeHtml(one.name) + '</b><br><span class="mono">' + escapeHtml(one.savePath || '') + '</span>' +
-        (one.severity === 'zombie' ? '<br><span style="color:var(--warn)">该种子文件已全部不在磁盘上</span>' : '') +
-        (one.missingCount ? '<div style="margin-top:10px" class="dim">缺失文件（' + one.missingCount + '/' + one.fileCount + '）：</div>' + fileListHtml(one, 30) : '')
-      : '将删除以下 ' + items.length + ' 个种子：<br>' + items.slice(0,8).map(it => '· ' + escapeHtml(it.name)).join('<br>') +
-        (items.length > 8 ? '<br>… 还有 ' + (items.length-8) + ' 个' : '');
+        (one.severity === 'zombie' ? '<br><span style="color:var(--warn)">' + escapeHtml(t('deleteZombieNote')) + '</span>' : '') +
+        (one.missingCount ? '<div style="margin-top:10px" class="dim">' + escapeHtml(t('missingFilesHead', {a: one.missingCount, b: one.fileCount})) + '</div>' + fileListHtml(one, 30) : '')
+      : escapeHtml(t('deleteListHead', {n: items.length})) + '<br>' + items.slice(0,8).map(it => '· ' + escapeHtml(it.name)).join('<br>') +
+        (items.length > 8 ? '<br>' + escapeHtml(t('moreItems', {n: items.length-8})) : '');
     $('#mDelFiles').checked = false;
     $('#mChkWrap').hidden = false;
     $('#mOk').className = 'danger';
-    $('#mOk').textContent = '确认删除';
+    $('#mOk').textContent = t('confirmDelete');
     $('#modal').hidden = false;
     const done = (ok) => {
       $('#modal').hidden = true;
@@ -682,9 +1127,9 @@ function targetsOf(hashes){ return (REP.items||[]).filter(it => hashes.includes(
 function confirmHead(items){
   const one = items.length === 1 ? items[0] : null;
   if(one) return '<b>' + escapeHtml(one.name) + '</b><br><span class="mono">' + escapeHtml(one.savePath||'') + '</span>';
-  return '将对以下 ' + items.length + ' 个种子操作：<br>' +
+  return escapeHtml(t('confirmHeadN', {n: items.length})) + '<br>' +
     items.slice(0,8).map(it => '· ' + escapeHtml(it.name)).join('<br>') +
-    (items.length > 8 ? '<br>… 还有 ' + (items.length-8) + ' 个' : '');
+    (items.length > 8 ? '<br>' + escapeHtml(t('moreItems', {n: items.length-8})) : '');
 }
 
 // askFill 是「完整补齐」的确认框：会真下载，所以必须写明「开始下载」与 PT 计入下载量
@@ -696,17 +1141,16 @@ function askFill(hashes){
   const n = items.reduce((a, it) => a + (it.missingCount||0), 0);
   const zombie = items.some(it => it.severity === 'zombie');
   return askConfirm({
-    title: one ? (zombie ? '整包重下' : '重新校验并补齐') : ('重新校验并补齐 ' + items.length + ' 个种子'),
+    title: one ? (zombie ? t('actRedownload') : t('actFill')) : t('fillTitleN', {n: items.length}),
     head: confirmHead(items),
-    cost: '将重新校验 <b>' + gb(total) + '</b> 并<b>开始下载</b>缺失的 <b>' + gb(miss) + '</b>' +
-      (n ? '（' + n + ' 个文件）' : ''),
+    cost: t('fillCost', {size: gb(total), miss: gb(miss), files: n ? t('fillCostFiles', {n}) : ''}),
     bullets: [
-      '会占用带宽与磁盘 IO：校验要读全量数据，大包可能要几分钟',
-      'PT 站会计入下载量，影响分享率',
-      '会把该种子所有「不下载」（priority=0）的文件恢复成正常优先级',
-      '一次最多 ' + RECHECK_LIMIT + ' 个，避免同时抢磁盘'
+      t('bBandwidth'),
+      t('bPT'),
+      t('bPrio'),
+      t('bLimit', {n: RECHECK_LIMIT})
     ],
-    okText: zombie ? '确认整包重下' : '确认校验并补齐',
+    okText: zombie ? t('okRedownload') : t('okFill'),
     okClass: zombie ? 'danger' : 'primary'
   });
 }
@@ -717,16 +1161,16 @@ function askForceCheck(hashes){
   const one = items.length === 1 ? items[0] : null;
   const total = items.reduce((a, it) => a + (it.size||0), 0);
   return askConfirm({
-    title: one ? '强制校验' : ('强制校验 ' + items.length + ' 个种子'),
+    title: one ? t('actForce') : t('forceTitleN', {n: items.length}),
     head: confirmHead(items),
-    cost: '将读取全部 <b>' + gb(total) + '</b> 数据做校验，耗时较长',
+    cost: t('forceCost', {size: gb(total)}),
     bullets: [
-      '<b>不会开始下载</b>：只校验，不发起任何下载',
-      '校验期间该种子暂停做种',
-      '用于抽查「文件在、内容被损坏或被顶替」（本工具平时只检查文件是否存在）',
-      '一次最多 ' + RECHECK_LIMIT + ' 个，避免同时抢磁盘'
+      t('bNoDownload'),
+      t('bPauseSeed'),
+      t('bSpotCheck'),
+      t('bLimit', {n: RECHECK_LIMIT})
     ],
-    okText: '确认强制校验'
+    okText: t('okForce')
   });
 }
 
@@ -734,8 +1178,8 @@ function askForceCheck(hashes){
 // 服务端 200 也可能带逐条 error，这里必须把失败项展示出来，不能只提示成功。
 async function fill(hashes){
   hashes = (hashes||[]).filter(h => !CHECKING.has(h));
-  if(!hashes.length) return toast('这些种子已在校验中', true);
-  if(hashes.length > RECHECK_LIMIT) return toast('一次最多补齐 ' + RECHECK_LIMIT + ' 个种子', true);
+  if(!hashes.length) return toast(t('toastAlreadyChecking'), true);
+  if(hashes.length > RECHECK_LIMIT) return toast(t('toastFillLimit', {n: RECHECK_LIMIT}), true);
   const r = await askFill(hashes);
   if(!r.ok) return;
   try {
@@ -747,22 +1191,23 @@ async function fill(hashes){
     const now = Date.now();
     good.forEach(x => CHECKING.set(x.hash, now));
     EXPAND_HASH = null;
-    if(good.length) toast('已提交补齐 ' + good.length + ' 个种子（校验后开始下载缺失文件）');
+    if(good.length) toast(t('toastFillOk', {n: good.length}));
     badOne.forEach(x => {
       const it = (REP.items||[]).find(i => i.hash === x.hash);
-      toast('补齐失败：' + ((it && it.name) || x.hash) + ' — ' + x.error, true);
+      // x.error 是后端原文（可能中文），不翻译不截断
+      toast(t('toastFillFail', {name: (it && it.name) || x.hash, err: x.error}), true);
     });
-    if(!results.length) toast('服务端没有返回任何结果，请刷新后重试', true);
+    if(!results.length) toast(t('toastNoResult'), true);
     await load(true, true);
     if(good.length) startCheckingPoll();
-  } catch(e){ toast('提交失败：' + e.message, true); }
+  } catch(e){ toast(t('toastSubmitFail', {msg: e.message}), true); }
 }
 
 // forceCheck = 强制校验（POST /api/torrents/recheck：只校验，不发 start）
 async function forceCheck(hashes){
   hashes = (hashes||[]).filter(h => !CHECKING.has(h));
-  if(!hashes.length) return toast('这些种子已在校验中', true);
-  if(hashes.length > RECHECK_LIMIT) return toast('一次最多强制校验 ' + RECHECK_LIMIT + ' 个种子', true);
+  if(!hashes.length) return toast(t('toastAlreadyChecking'), true);
+  if(hashes.length > RECHECK_LIMIT) return toast(t('toastForceLimit', {n: RECHECK_LIMIT}), true);
   const r = await askForceCheck(hashes);
   if(!r.ok) return;
   try {
@@ -771,10 +1216,10 @@ async function forceCheck(hashes){
     const now = Date.now();
     hashes.forEach(h => CHECKING.set(h, now));
     EXPAND_HASH = null;
-    toast('已提交强制校验 ' + hashes.length + ' 个种子（不会开始下载）');
+    toast(t('toastForceOk', {n: hashes.length}));
     render();
     startCheckingPoll();
-  } catch(e){ toast('提交失败：' + e.message, true); }
+  } catch(e){ toast(t('toastSubmitFail', {msg: e.message}), true); }
 }
 
 // startCheckingPoll 轮询等待校验结束（state=checking* 消失），结束后自动重扫；
@@ -801,7 +1246,7 @@ function startCheckingPoll(){
     }
     render();
     if(finished.length){
-      toast('校验完成：' + finished.slice(0,2).join('、') + (finished.length > 2 ? ' 等 ' + finished.length + ' 个' : '') + '，已重新扫描');
+      toast(t('toastChecked', {names: finished.slice(0,2).join(LANG === 'en' ? ', ' : '、') + (finished.length > 2 ? t('toastCheckedMore', {n: finished.length}) : '')}));
     }
     if(still && round < 120) POLL_TIMER = setTimeout(tick, 15000);
     else POLL_ACTIVE = false;
@@ -822,8 +1267,8 @@ async function act(kind, hashes){
     if(kind==='del') body.set('deleteFiles', delFiles ? 'true' : 'false');
     const endpoint = kind === 'del' ? 'delete' : kind;
     await api('/api/torrents/'+endpoint, {method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body});
-    const verb = kind==='del' ? '删除' : (kind==='resume' ? '继续' : '暂停');
-    toast('已' + verb + ' ' + hashes.length + ' 个种子');
+    const doneKey = kind==='del' ? 'toastDeleted' : (kind==='resume' ? 'toastResumed' : 'toastPaused');
+    toast(t(doneKey, {n: hashes.length}));
     SEL.clear();
     // 乐观更新：qbit 的 state 切换不是瞬时的（stop/start 返回 200 后还要等它反映到 /torrents/info），
     // 所以先本地翻转按钮状态，避免"点了暂停按钮还是暂停、必须手动刷新"。
@@ -840,7 +1285,7 @@ async function act(kind, hashes){
     await load(true, true).catch(() => {});
     setTimeout(() => load(true, true).catch(() => {}), 800);
     setTimeout(() => load(true, true).catch(() => {}), 2500);
-  } catch(e){ toast('操作失败：' + e.message, true); }
+  } catch(e){ toast(t('toastOpFail', {msg: e.message}), true); }
 }
 
 $('#refresh').onclick = () => load(true);
@@ -859,7 +1304,7 @@ document.querySelectorAll('.chip').forEach(c => c.onclick = () => {
 });
 $('#rows').addEventListener('click', e => {
   const cp = e.target.closest('button[data-copy]');
-  if(cp){ navigator.clipboard && navigator.clipboard.writeText(cp.dataset.copy || '').then(()=>toast('路径已复制'), ()=>toast('复制失败', true)); return; }
+  if(cp){ navigator.clipboard && navigator.clipboard.writeText(cp.dataset.copy || '').then(()=>toast(t('toastCopied')), ()=>toast(t('toastCopyFail'), true)); return; }
   const ex = e.target.closest('button[data-expand]');
   if(ex){ const h = ex.dataset.expand; EXPAND_HASH = (EXPAND_HASH === h ? null : h); render(); return; }
   const b = e.target.closest('button[data-act]'); if(!b) return;
@@ -878,7 +1323,7 @@ $('#checkAll').onchange = e => {
 };
 $('#bulkDelete').onclick = () => {
   const zombies = (REP.items||[]).filter(it => it.severity==='zombie').map(it=>it.hash);
-  if(!zombies.length) return toast('没有整包缺失的种子');
+  if(!zombies.length) return toast(t('toastNoZombie'));
   act('del', zombies);
 };
 // ---------------- B-003 连接设置（独立模态框，不复用 #modal） ----------------
@@ -893,14 +1338,14 @@ function cfgRes(msg, kind){
 function cfgSetBusy(b){
   CFG_BUSY = b;
   $('#cfgTest').disabled = b;
-  $('#cfgTest').textContent = b ? '请求中…' : '测试连接';
+  $('#cfgTest').textContent = b ? t('cfgBusy') : t('cfgTest');
   $('#cfgSave').disabled = b || !CFG || !CFG.canWrite;
   $('#cfgSave').style.display = (CFG && !CFG.canWrite) ? 'none' : '';
 }
 
 async function openCfg(){
   $('#cfgModal').hidden = false;
-  cfgRes('读取配置中…');
+  cfgRes(t('cfgReading'));
   cfgSetBusy(true);
   let failed = false;
   try {
@@ -909,7 +1354,7 @@ async function openCfg(){
     cfgRes('');
   } catch(e) {
     failed = true;
-    cfgRes('读取配置失败：' + e.message, false);
+    cfgRes(t('cfgReadFail', {msg: e.message}), false);
   } finally {
     cfgSetBusy(false);
   }
@@ -921,18 +1366,18 @@ function fillCfg(c){
   $('#cfgUrl').value = c.qbitUrl || '';
   $('#cfgUser').value = c.qbitUser || '';
   $('#cfgPass').value = '';
-  $('#cfgPass').placeholder = c.hasPass ? '已设置，留空表示不修改' : '未设置（当前按 IP 白名单访问）';
+  $('#cfgPass').placeholder = c.hasPass ? t('cfgPassPhSet') : t('cfgPassPhUnset');
   $('#cfgClear').checked = false;
-  $('#cfgSource').textContent = c.source === 'file' ? '配置文件' : '环境变量';
+  $('#cfgSource').textContent = c.source === 'file' ? t('cfgSourceFile') : t('cfgSourceEnv');
   $('#cfgPath').textContent = c.configPath || '-';
-  $('#cfgToken').textContent = c.tokenEnabled ? '已启用' : '未启用';
+  $('#cfgToken').textContent = c.tokenEnabled ? t('cfgTokenOn') : t('cfgTokenOff');
   const ro = !c.canWrite;
   ['#cfgUrl', '#cfgUser', '#cfgPass', '#cfgClear'].forEach(s => { $(s).disabled = ro; });
   $('#cfgSave').disabled = ro;
   $('#cfgSave').style.display = ro ? 'none' : '';
   $('#cfgRO').style.display = ro ? 'block' : 'none';
   $('#cfgRO').textContent = ro
-    ? ('配置目录只读：' + (c.readonlyReason || '不可写') + '。这里只能测试连接；要能保存，请给容器挂载可写目录并设置 CONFIG_FILE。')
+    ? t('cfgRO', {reason: c.readonlyReason || t('cfgROFallback')})
     : '';
 }
 
@@ -953,19 +1398,23 @@ function cfgClose(){
 async function cfgTest(){
   if(CFG_BUSY) return;
   const p = cfgPayload();
-  if(!p.qbitUrl) return cfgRes('请先填 qBittorrent 地址', false);
+  if(!p.qbitUrl) return cfgRes(t('cfgNeedUrl'), false);
   cfgSetBusy(true);
-  cfgRes('测试中…');
+  cfgRes(t('cfgTesting'));
   try {
     const r = await api('/api/config/test', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(p)});
     if(r && r.ok){
-      cfgRes('连接成功 · 版本 ' + (r.version || '未知') + ' · 种子 ' + (r.torrents == null ? '?' : r.torrents) + ' 个 · ' +
-        (r.authMode === 'account' ? '账号密码' : 'IP 白名单'), true);
+      // r.version / r.torrents 是后端数据，原样展示；r.message 同理（不翻译）
+      cfgRes(t('cfgTestOk', {
+        v: r.version || t('cfgUnknownVersion'),
+        n: (r.torrents == null ? '?' : r.torrents),
+        auth: (r.authMode === 'account' ? t('cfgAuthAccount') : t('cfgAuthIP'))
+      }), true);
     } else {
-      cfgRes('失败：' + ((r && r.message) || '未知原因'), false);
+      cfgRes(t('cfgFail', {msg: (r && r.message) || t('cfgUnknown')}), false);
     }
   } catch(e){
-    cfgRes('失败：' + e.message, false);
+    cfgRes(t('cfgFail', {msg: e.message}), false);
   } finally {
     cfgSetBusy(false);
   }
@@ -973,24 +1422,25 @@ async function cfgTest(){
 
 async function cfgSave(){
   if(CFG_BUSY) return;
-  if(!CFG || !CFG.canWrite) return cfgRes('配置目录不可写，无法保存', false);
+  if(!CFG || !CFG.canWrite) return cfgRes(t('cfgROSaveFail'), false);
   const p = cfgPayload();
-  if(!p.qbitUrl) return cfgRes('请先填 qBittorrent 地址', false);
-  if(p.clearPass && p.qbitPass) return cfgRes('勾了「清空密码」就不要再填新密码', false);
+  if(!p.qbitUrl) return cfgRes(t('cfgNeedUrl'), false);
+  if(p.clearPass && p.qbitPass) return cfgRes(t('cfgClearConflict'), false);
   cfgSetBusy(true);
-  cfgRes('保存中…');
+  cfgRes(t('cfgSaving'));
   try {
     const r = await api('/api/config', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(p)});
-    const t = (r && r.test) || {};
+    // 局部变量不能叫 t：会遮蔽 i18n 的 t()。这里叫 tg（test result）
+    const tg = (r && r.test) || {};
     $('#cfgModal').hidden = true;
-    if(t.ok){
-      toast('配置已保存并生效（' + (t.version || '版本未知') + ' · 种子 ' + (t.torrents == null ? '?' : t.torrents) + ' 个）');
+    if(tg.ok){
+      toast(t('cfgSaved', {v: (tg.version || t('cfgUnknownVersion')), n: (tg.torrents == null ? '?' : tg.torrents)}));
     } else {
-      toast('配置已保存，但连接测试失败：' + (t.message || '未知原因'), true);
+      toast(t('cfgSavedTestFail', {msg: (tg.message || t('cfgUnknown'))}), true);
     }
     await load(true); // 保存成功后自动重扫一次
   } catch(e){
-    cfgRes('保存失败：' + e.message, false);
+    cfgRes(t('cfgSaveFail', {msg: e.message}), false);
   } finally {
     cfgSetBusy(false);
   }
@@ -1011,6 +1461,17 @@ document.addEventListener('keydown', e => {
 // 支持 #settings 直达（便于收藏 / 运维发链接 / 截图验证）：等价于用户点一次「设置」
 if(location.hash === '#settings') setTimeout(() => $('#cfgBtn').click(), 400);
 
+// ---------------- 启动：主题 / 语言 / 首次加载 ----------------
+$('#themeBtn').onclick = () => applyTheme(currentTheme() === 'dark' ? 'light' : 'dark', true);
+$('#langBtn').onclick = () => setLang(LANG === 'zh' ? 'en' : 'zh', true);
+// 没有手动选择时跟随系统（点过按钮后 localStorage 有值，系统切换就不再覆盖用户选择）
+if(mqLight){
+  const onSysChange = () => { if(!storedTheme()) applyTheme(systemTheme(), false); };
+  if(mqLight.addEventListener) mqLight.addEventListener('change', onSysChange);
+  else if(mqLight.addListener) mqLight.addListener(onSysChange);
+}
+applyTheme(storedTheme() || systemTheme(), false); // 与 head 内联脚本同一套取值，不会二次闪烁
+setLang(LANG, false);                              // 静态文案 + 表格按已存语言渲染
 load();
 
 </script>
