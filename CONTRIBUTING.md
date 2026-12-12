@@ -1,0 +1,101 @@
+# 贡献指南（Contributing）
+
+欢迎 issue 与 PR。这个项目刻意保持**单文件 Go + 内嵌前端**的形态，请优先在这套约束内解决问题。
+
+## 开发环境
+
+- Go **1.22+**（CI 用 1.24）
+- Python 3（仅用于本地 mock，不是运行时依赖）
+- 可选：Docker（构建镜像 / 验证部署）
+
+```bash
+git clone <repo> qbit-audit && cd qbit-audit
+go build ./...          # 首次构建即完成，无外部依赖
+```
+
+## 本地跑起来（不需要真的 qBittorrent）
+
+```bash
+# 1) 假 qBittorrent：监听 127.0.0.1:18999
+python3 mock/qbit_mock.py &
+
+# 2) 假文件（mock 的 save_path 是 /vol2/1000/qbit，用 -pathmap 指到临时目录）
+mkdir -p /tmp/qbit-mock/vol2/1000/qbit/电影/电影A.2024.1080p
+mkdir -p /tmp/qbit-mock/vol2/1000/qbit/电视剧/缺一集.2025.S01
+mkdir -p /tmp/qbit-mock/vol2/1000/qbit/电视剧/正常剧.E01
+touch /tmp/qbit-mock/vol2/1000/qbit/电影/电影A.2024.1080p/a.mp4
+touch /tmp/qbit-mock/vol2/1000/qbit/电视剧/缺一集.2025.S01/e1.mkv
+touch /tmp/qbit-mock/vol2/1000/qbit/电视剧/正常剧.E01/x.mp4
+
+# 3) 服务
+go run . -addr 127.0.0.1:28080 -qbit http://127.0.0.1:18999 \
+         -token dev -pathmap /vol2/1000/qbit=/tmp/qbit-mock/vol2/1000/qbit
+# 打开 http://127.0.0.1:28080/?token=dev
+```
+
+mock 自带的辅助接口：
+
+- `GET /__calls`：看收到了哪些写接口调用（验证删除/暂停/重新校验是否真的发出、参数对不对）
+- `GET /__reset`：清空登录会话（验证 `QBIT_USER/QBIT_PASS` 的自动重登）
+- `MOCK_AUTH=1 python3 mock/qbit_mock.py`：开启「必须登录」模式（账号 `admin` / 密码 `secret`）
+
+## 提交前必须跑的检查
+
+与 CI 完全一致（`.github/workflows/ci.yml`）：
+
+```bash
+gofmt -l .                 # 必须无输出（有输出就 gofmt -w）
+go vet ./...
+CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=dev" -o qbit-audit .
+./qbit-audit -version      # 能打印版本
+```
+
+再做一次冒烟（起 mock，打 `/api/audit`，确认 200 且分类正确）：
+
+```bash
+python3 mock/qbit_mock.py &
+./qbit-audit -addr 127.0.0.1:28080 -qbit http://127.0.0.1:18999 -token dev \
+  -pathmap /vol2/1000/qbit=/tmp/qbit-mock/vol2/1000/qbit &
+curl -s "http://127.0.0.1:28080/api/audit?token=dev" | jq '{total,ok,partial,zombie}'
+```
+
+## Commit 规范
+
+使用 [Conventional Commits](https://www.conventionalcommits.org/)，说明可以用中文：
+
+```
+feat: 支持 QBIT_USER/QBIT_PASS 登录
+fix(ui): 修复缺失明细折叠后高度不回收
+docs: 补充 PATH_MAP 的排查步骤
+chore(ci): 缓存 go module
+refactor: 抽出 path 解析
+```
+
+- 类型：`feat` / `fix` / `docs` / `refactor` / `test` / `chore` / `perf` / `build` / `ci`
+- 一次提交只做一件事；格式化改动请单独提交
+- 破坏性变更用 `feat!`/`fix!` 并在正文写 `BREAKING CHANGE:`
+
+## PR 要求
+
+- 描述**问题**与**方案**，附复现步骤或截图（UI 改动必须有前后对比）
+- 关联 issue（如有）
+- CI 必须全绿：`gofmt` / `go vet` / `go build` / 冒烟
+- 新增写操作接口必须是 **form 编码**（qBittorrent 写接口不接受 JSON body），并默认「不造成不可逆后果」
+- 不改动与 PR 无关的文件（尤其 `ui.html` 的大范围重排、`README` 的无关润色）
+- 涉及行为变更时同步更新 `README.md` + `README.en.md` + `docs/API.md`（视情况）
+
+## 发布流程（维护者）
+
+```bash
+# 1) 本地全绿后打 tag（v 前缀，语义化版本）
+git tag -a v0.3.0 -m "v0.3.0" && git push origin v0.3.0
+# 2) GitHub Actions 自动：
+#    - release.yml：多平台二进制（linux/darwin/windows）+ tar.gz/zip + checksums.txt + Release
+#    - docker.yml：ghcr.io/<owner>/qbit-audit 多架构镜像（1.2.3 / 1.2 / latest）
+```
+
+本地预演发布产物：`make release`（输出到 `dist/`，含 `checksums.txt`）。
+
+## License
+
+贡献即表示同意以 [MIT](LICENSE) 授权。
