@@ -22,7 +22,9 @@ qBittorrent 不会主动扫描磁盘，飞牛影视/相册等应用删文件时�
 - **搜索**：按种子名 / 保存路径 / 内容路径 / 分类 / 缺失文件路径过滤，空格分隔多关键词（AND），关键词高亮
 - **删除种子**：点击即弹确认框，**默认不删文件**；勾选「同时删除磁盘文件」才连文件一起删（勾选后选项块变红警示）
 - **暂停 / 继续**：对「缺几个文件、以后想补」的种子做止血处理
-- **重新校验并补齐（v0.2.0）**：在「部分缺失」行展开的缺失明细区里，二级入口一键触发 qBittorrent 重新校验，缺失文件会自动回到下载队列；「整包缺失」行给文案更重的「整包重下」。确认框写明总体积 / 缺失体积 / 占带宽与磁盘 IO / PT 计入下载量，**默认不自动开始下载**，一次最多 3 个（服务端强制）
+- **完整补齐（v0.5.0）**：在「部分缺失」行展开的明细区里一键「重新校验并补齐」——先把被设为「不下载」的文件恢复成正常优先级，再让 qBittorrent 全量校验，然后**开始下载缺失的文件**（只补缺的，不重下整个包）；「整包缺失」行给文案更重的「整包重下」。确认框写明总体积 / 缺失体积 / 会占带宽与磁盘 IO / PT 计入下载量，一次最多 3 个（服务端强制）
+- **强制校验（v0.5.0）**：「完好 / 未下完 / 无法判断」的行也能对单个种子跑一次真校验，**只校验、不下载**，用来发现「文件在、内容被损坏或被顶替」（巡检只 stat，抓不到这类问题）
+- **已禁用文件可见（v0.5.0）**：行上黄色标签「已禁用 N 个文件」提示该种子有文件在 qBittorrent 里被设为「不下载」；点「重新校验并补齐」会自动全部恢复
 - **界面里改连接信息（v0.4.0）**：顶栏「设置」里查看 / 测试 / 修改 qBittorrent 地址、用户名、密码，保存**立即生效**（不用改 `.env`、不用重启容器）；密码只存进权限 `0600` 的配置文件，任何接口与日志都不回显
 - **只读挂载即可运行**：删文件行为由 qBittorrent 自己执行，本工具不需要写权限
 - **单二进制 + 内嵌前端**：无 Node/Python 依赖，镜像 10MB 以内
@@ -31,8 +33,8 @@ qBittorrent 不会主动扫描磁盘，飞牛影视/相册等应用删文件时�
 |---|
 | ![缺失明细](docs/images/detail.png) |
 | ![删除确认](docs/images/delete-modal.png) |
-| ![重新校验（展开明细里的二级入口）](docs/images/recheck-detail.png) |
-| ![重新校验确认框（写明代价）](docs/images/recheck-confirm.png) |
+| ![补齐 / 强制校验（展开明细里的二级入口）](docs/images/recheck-detail.png) |
+| ![补齐确认框（写明代价）](docs/images/recheck-confirm.png) |
 | ![连接设置（查看 / 测试 / 修改 qBittorrent 连接信息）](docs/images/config-ui.png) |
 
 ---
@@ -82,7 +84,7 @@ GET /api/v2/torrents/info                  # ① 一次拿全部种子
 
 ### 结果缓存
 
-`GET /api/audit` 默认返回 **60 秒内**的缓存结果，避免前端反复刷新就打爆 qbit；`?refresh=1` 强制重扫。删除/暂停/继续/重新校验成功后，服务端会主动让缓存失效，前端随后自动重扫。
+`GET /api/audit` 默认返回 **60 秒内**的缓存结果，避免前端反复刷新就打爆 qbit；`?refresh=1` 强制重扫。删除/暂停/继续/补齐/强制校验成功后，服务端会主动让缓存失效，前端随后自动重扫。
 
 ### 判定口径（按 `main.go` 的真实判定顺序）
 
@@ -268,7 +270,8 @@ go run . -addr 127.0.0.1:28080 -qbit http://127.0.0.1:18999 \
 | POST | `/api/torrents/delete` | 删种子，form 参数 `hashes=a\|b`、`deleteFiles=true\|false` |
 | POST | `/api/torrents/pause` | 暂停种子，form 参数 `hashes=…` |
 | POST | `/api/torrents/resume` | 继续种子，form 参数 `hashes=…` |
-| POST | `/api/torrents/recheck` | 重新校验（补齐），form 参数 `hashes=…`，一次最多 3 个，不自动继续 |
+| POST | `/api/torrents/fill` | **完整补齐**：filePrio（恢复全部文件优先级）→ recheck → start，form 参数 `hashes=…`，一次最多 3 个，逐条回报 `error` |
+| POST | `/api/torrents/recheck` | **强制校验**：只校验、不发 start，form 参数 `hashes=…`，一次最多 3 个 |
 | GET | `/api/config` | 查看当前连接信息（来源 / 地址 / 用户名 / 是否已设密码 / 能否保存），不回显密码 |
 | POST | `/api/config/test` | 只测试连接，JSON 体 `{qbitUrl,qbitUser,qbitPass}`；失败也返回 200 + 可读原因 |
 | POST | `/api/config` | 保存连接信息并立即生效（JSON 同上，可加 `clearPass:true`）；目录不可写返回 409 |
@@ -369,7 +372,7 @@ docker exec <qbit容器> sh -c 'test -w "<保存路径>" && echo WRITABLE || ech
 qBittorrent 多数写接口只接受 `application/x-www-form-urlencoded`，传 JSON body 会直接 400。本项目已按 form 编码实现。
 
 **Q：能发现「文件还在但内容损坏」吗？**
-不能。本项目只判断文件是否存在；内容完整性要靠 qBittorrent 的重新校验（读全量数据，很慢）。
+不能。本项目只判断文件是否存在；内容完整性要靠 qBittorrent 的重新校验（读全量数据，很慢）——界面上就是「强制校验」（只校验不下载）。
 
 **Q：会不会自动删我的东西？**
 不会。所有写操作必须由你在页面上点击并二次确认；`deleteFiles` 默认关闭。
@@ -400,6 +403,7 @@ qBittorrent 多数写接口只接受 `application/x-www-form-urlencoded`，传 J
 ## Roadmap
 
 - [x] **补齐 / 重新校验按钮**（v0.2.0 已实施，见 [docs/BACKLOG.md](docs/BACKLOG.md) B-001）
+- [x] **完整补齐（会真的开始下载）+ 强制校验（只校验不下载）**（v0.5.0 已实施，见 [docs/BACKLOG.md](docs/BACKLOG.md) B-002 / B-003）
 - [ ] 每日自动巡检 + 异常推送（Webhook / Telegram）
 - [ ] 按目录聚合视图、按体积排序
 - [ ] 导出 CSV / JSON 报告
