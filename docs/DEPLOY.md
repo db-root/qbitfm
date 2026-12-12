@@ -24,7 +24,7 @@
 ```yaml
 services:
   qbitfm:
-    image: qbitfm:0.4.0
+    image: qbitfm:0.5.0
     container_name: qbitfm
     restart: unless-stopped
     network_mode: host            # 直接访问 127.0.0.1:10001 的 qbit WebUI
@@ -78,7 +78,7 @@ scp /tmp/qbitfm-deploy/qbitfm /tmp/qbitfm-deploy/Dockerfile.runtime root@<NAS-IP
 ~~~bash
 cd /vol1/1000/docker-compose-file/qbitfm
 chmod 755 qbitfm && chmod 644 Dockerfile.runtime   # 见下方「飞牛特有坑」
-docker build -f Dockerfile.runtime -t qbitfm:0.4.0 .
+docker build -f Dockerfile.runtime -t qbitfm:0.5.0 .
 docker compose up -d
 docker logs --tail 3 qbitfm
 # qbitfm 0.4.0（commit none）启动：listen=0.0.0.0:18099 qbit=http://127.0.0.1:10001 token=true qbit-auth=账号密码
@@ -86,7 +86,7 @@ docker logs --tail 3 qbitfm
 
 arm64 机器（部分飞牛 ARM 机型）把 GOARCH 换成 arm64 即可。
 
-**做法二**：目标机能联网时直接 docker build -t qbitfm:0.4.0 .（多阶段，自动拉 golang 镜像）。
+**做法二**：目标机能联网时直接 docker build -t qbitfm:0.5.0 .（多阶段，自动拉 golang 镜像）。
 
 ### 版本号从哪来
 
@@ -177,7 +177,7 @@ chmod 600 .env      # 别让密码对同机其他用户可读
 ```yaml
 services:
   qbitfm:
-    image: qbitfm:0.4.0
+    image: qbitfm:0.5.0
     container_name: qbitfm
     restart: unless-stopped
     network_mode: host
@@ -259,7 +259,7 @@ location /qbitfm/ {
 ```bash
 # 1) 拉新代码 / 新二进制
 # 2) 重新构建镜像
-docker build -f Dockerfile.runtime -t qbitfm:0.4.0 .
+docker build -f Dockerfile.runtime -t qbitfm:0.5.0 .
 # 3) 改 compose 里的 tag 后滚动更新
 docker compose up -d
 ```
@@ -324,7 +324,7 @@ docker compose up -d             # 改过环境变量后必须重建容器
 ~~~bash
 cd /vol1/1000/docker-compose-file/qbitfm
 docker compose down            # 停并删容器
-docker rmi qbitfm:0.4.0        # 需要时再删镜像（旧 tag 保留即可秒回滚）
+docker rmi qbitfm:0.5.0        # 需要时再删镜像（旧 tag 保留即可秒回滚）
 ~~~
 
 本服务**无状态**：不写数据库、不落配置到磁盘（.env 是部署时手写的），删容器即完全还原，不影响 qbit 的种子与文件。
