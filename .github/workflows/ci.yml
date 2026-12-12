@@ -81,3 +81,6 @@ jobs:
 
           echo '--- 服务日志 ---'
           cat /tmp/qbit-audit.log
+
+      - name: docker build
+        run: docker build -t qbit-audit:ci .
