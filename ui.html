@@ -28,10 +28,26 @@
   .filter{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 12px}
   .chip{padding:5px 10px;border:1px solid var(--line);border-radius:999px;cursor:pointer;font-size:12px;color:var(--dim)}
   .chip.on{color:var(--fg);border-color:var(--accent);background:#16233d}
-  table{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line);border-radius:10px;overflow:hidden}
-  th,td{padding:9px 10px;border-bottom:1px solid var(--line);text-align:left;font-size:13px;vertical-align:top;white-space:nowrap}
+  /* 列宽可控：table-layout:fixed + <colgroup><col>，外层 .tablewrap 负责横向滚动。
+     宽度由 JS(applyCols) 逐列写成 px，表格总宽 = 各列之和（不靠浏览器分配余量），所以列宽精确可控。 */
+  /* max-height 让 .tablewrap 成为纵向滚动容器，表头 sticky 才能真正吸顶（否则外层不滚动，sticky 失效） */
+  .tablewrap{overflow:auto;max-height:calc(100vh - 170px);background:var(--card);border:1px solid var(--line);border-radius:10px}
+  table{width:100%;border-collapse:collapse;table-layout:fixed;background:var(--card)}
+  th,td{padding:9px 10px;border-bottom:1px solid var(--line);text-align:left;font-size:13px;vertical-align:top;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   td.name{white-space:normal}
   th{color:var(--dim);font-weight:500;font-size:12px;position:sticky;top:0;background:#1b1f28}
+  /* 可排序表头：点击循环 升序→降序→默认；方向用 ▲/▼ + aria-sort 表达 */
+  th.sortable{cursor:pointer;user-select:none;padding-right:18px}
+  th.sortable:hover{color:var(--fg)}
+  th.sorted{color:var(--fg)}
+  .sort-ind{font-size:9px;margin-left:4px;color:var(--accent)}
+  /* 6px 拖拽手柄：绝对定位吸在表头右侧，不占列宽、不参与布局 */
+  .grip{position:absolute;top:0;right:0;width:6px;height:100%;cursor:col-resize;user-select:none;touch-action:none;z-index:2}
+  .grip::after{content:'';position:absolute;top:20%;right:2px;width:1px;height:60%;background:#2e3647}
+  .grip:hover::after,.grip.dragging::after{background:var(--accent);right:1px;width:2px;height:100%;top:0}
+  /* 拖拽期间：禁选中文本、全程 col-resize 光标 */
+  body.col-resizing{user-select:none;-webkit-user-select:none;cursor:col-resize}
+  body.col-resizing *{cursor:col-resize !important;user-select:none !important}
   tr:last-child td{border-bottom:none}
   .badge{display:inline-block;padding:1px 7px;border-radius:999px;font-size:11px;border:1px solid transparent}
   .b-zombie{background:#3a1f22;color:#ff9a9a;border-color:#5b2b2f}
@@ -140,18 +156,29 @@
     <span class="spacer"></span>
     <button class="danger" id="bulkDelete">删除全部僵尸种子</button>
   </div>
-  <table>
+  <div class="tablewrap" id="tableWrap">
+  <table id="tbl">
+    <colgroup id="colgroup">
+      <col data-col="check" style="width:44px">
+      <col data-col="state" style="width:110px">
+      <col data-col="name" style="width:420px">
+      <col data-col="cat" style="width:96px">
+      <col data-col="size" style="width:104px">
+      <col data-col="miss" style="width:200px">
+      <col data-col="act" style="width:196px">
+    </colgroup>
     <thead><tr>
-      <th style="width:34px"><input type="checkbox" id="checkAll"></th>
-      <th style="width:96px">状态</th>
-      <th>名称</th>
-      <th style="width:96px">分类</th>
-      <th style="width:108px">体积</th>
-      <th style="width:210px">缺失</th>
-      <th style="width:196px">操作</th>
+      <th data-col="check"><input type="checkbox" id="checkAll" aria-label="全选"><span class="grip" data-grip="check" title="拖动调整列宽，双击恢复默认" aria-hidden="true"></span></th>
+      <th data-col="state" class="sortable" data-sort="state" aria-sort="none" tabindex="0">状态<span class="sort-ind" aria-hidden="true"></span><span class="grip" data-grip="state" title="拖动调整列宽，双击恢复默认" aria-hidden="true"></span></th>
+      <th data-col="name" class="sortable" data-sort="name" aria-sort="none" tabindex="0">名称<span class="sort-ind" aria-hidden="true"></span><span class="grip" data-grip="name" title="拖动调整列宽，双击恢复默认" aria-hidden="true"></span></th>
+      <th data-col="cat" class="sortable" data-sort="cat" aria-sort="none" tabindex="0">分类<span class="sort-ind" aria-hidden="true"></span><span class="grip" data-grip="cat" title="拖动调整列宽，双击恢复默认" aria-hidden="true"></span></th>
+      <th data-col="size" class="sortable" data-sort="size" aria-sort="none" tabindex="0">体积<span class="sort-ind" aria-hidden="true"></span><span class="grip" data-grip="size" title="拖动调整列宽，双击恢复默认" aria-hidden="true"></span></th>
+      <th data-col="miss" class="sortable" data-sort="miss" aria-sort="none" tabindex="0">缺失<span class="sort-ind" aria-hidden="true"></span><span class="grip" data-grip="miss" title="拖动调整列宽，双击恢复默认" aria-hidden="true"></span></th>
+      <th data-col="act">操作<span class="grip" data-grip="act" title="拖动调整列宽，双击恢复默认" aria-hidden="true"></span></th>
     </tr></thead>
     <tbody id="rows"><tr><td colspan="7" class="dim">加载中…</td></tr></tbody>
   </table>
+  </div>
 </main>
 <div id="tokenbox" class="modal-bg" hidden>
   <div class="modal" style="max-width:460px">
@@ -332,6 +359,7 @@ function render(){
     return tokens.every(t => hay.includes(t));
   };
   const rows = (REP.items||[]).filter(match);
+  sortRows(rows); // 排序作用在「筛选后」的结果上；明细行由 items 顺序驱动，天然跟随主行，不做 DOM 搬行
   const total = REP.items.length;
   $('#sub').textContent = '扫描时间 ' + new Date(REP.generatedAt).toLocaleString() + ' · 耗时 ' + REP.tookMs + ' ms' +
     (tokens.length ? ' · 搜索 “' + Q.trim() + '” 命中 ' + rows.length + '/' + total : '') +
@@ -364,6 +392,194 @@ function render(){
 }
 
 let EXPAND_HASH = null; // 手风琴：同一时间只展开一个
+
+// ================= 列宽拖拽 + 列排序 =================
+// 设计要点：
+//   1) 宽度全部由 JS 写成 px（col.style.width），表格总宽 = Σ列宽；table-layout:fixed 下浏览器不会再
+//      "分配余量"，所以每一列都是精确像素宽度。列总和超过容器时由 .tablewrap 横向滚动，页面不塌。
+//   2) 名称列默认 nameAuto=true：自动吃满剩余宽度（窗口变化跟随）；手动拖过之后切成固定宽度。
+//   3) 排序只重排 items 数组后整表重绘 —— 展开中的明细行(detailRow)天然跟着主行走。
+const COLW_KEY = 'qbitAuditColW';
+const COL_ORDER = ['check','state','name','cat','size','miss','act'];
+const COL_DEF = {check:44, state:110, name:420, cat:96, size:104, miss:200, act:196};
+const COL_MIN = {check:36, state:90, name:260, cat:80, size:90, miss:120, act:190};
+const SEV_RANK = {zombie:0, partial:1, unknown:2, incomplete:3, ok:4};
+const SORT_COLS = {state:1, name:1, cat:1, size:1, miss:1}; // 复选框列与操作列不可排序
+
+let COLW = loadColW();
+let COL_DRAG = null;
+let SORT_GUARD = 0;
+let SORT = {key:null, dir:0}; // dir: 0 = 默认顺序（后端 severity 顺序，不排序）/ 1 = 升序 / -1 = 降序
+
+function loadColW(){
+  const w = {nameAuto:true};
+  COL_ORDER.forEach(k => { w[k] = COL_DEF[k]; });
+  try{
+    const raw = localStorage.getItem(COLW_KEY);
+    if(!raw) return w;
+    const o = JSON.parse(raw) || {};
+    COL_ORDER.forEach(k => {
+      const v = Number(o[k]);
+      if(isFinite(v) && v > 0) w[k] = Math.max(COL_MIN[k], Math.round(v));
+    });
+    if(o.nameAuto === false) w.nameAuto = false;
+  } catch(e){}
+  return w;
+}
+
+function saveColW(){
+  try{
+    localStorage.setItem(COLW_KEY, JSON.stringify({
+      check:COLW.check, state:COLW.state, name:COLW.name, cat:COLW.cat,
+      size:COLW.size, miss:COLW.miss, act:COLW.act, nameAuto:COLW.nameAuto
+    }));
+  } catch(e){}
+}
+
+// applyCols：把 COLW 写进 <col>，并让表格总宽严格等于各列之和
+function applyCols(){
+  const wrap = $('#tableWrap'), tbl = $('#tbl');
+  if(!wrap || !tbl) return 0;
+  let others = 0;
+  COL_ORDER.forEach(k => { if(k !== 'name') others += COLW[k]; });
+  const avail = wrap.clientWidth || 0;
+  const nameW = (COLW.nameAuto && avail > 0)
+    ? Math.max(COL_MIN.name, avail - others)          // 自适应：吃满容器，但不小于 260
+    : Math.max(COL_MIN.name, COLW.name);
+  COLW.name = nameW;
+  tbl.querySelectorAll('colgroup col').forEach(c => {
+    const k = c.dataset.col;
+    c.style.width = ((k === 'name') ? nameW : COLW[k]) + 'px';
+  });
+  tbl.style.width = (others + nameW) + 'px';
+  return others + nameW;
+}
+
+function bindGrips(){
+  document.querySelectorAll('.grip').forEach(g => {
+    g.addEventListener('mousedown', ev => startColDrag(ev, g.dataset.grip));
+    // 手柄上的点击/双击一律不冒泡到 th：不让它触发排序
+    g.addEventListener('click', ev => { ev.preventDefault(); ev.stopPropagation(); });
+    g.addEventListener('dblclick', ev => { ev.preventDefault(); ev.stopPropagation(); resetColWidth(g.dataset.grip); });
+    g.addEventListener('dragstart', ev => ev.preventDefault());
+  });
+}
+
+function startColDrag(ev, key){
+  if(ev.button !== 0 || !COL_MIN[key]) return;
+  ev.preventDefault();  // 关键：阻止拖拽时选中文本
+  ev.stopPropagation();
+  const grip = ev.currentTarget;
+  const startX = ev.clientX;
+  const startW = Math.round(COLW[key]);
+  COL_DRAG = {key, startX, startW, moved:false};
+  document.body.classList.add('col-resizing');
+  if(grip && grip.classList) grip.classList.add('dragging');
+  const onMove = e => {
+    if(!COL_DRAG) return;
+    const dx = e.clientX - COL_DRAG.startX;
+    if(!COL_DRAG.moved && Math.abs(dx) < 1) return;
+    COL_DRAG.moved = true;
+    const w = Math.max(COL_MIN[key], Math.round(COL_DRAG.startW + dx)); // 最小宽度硬约束
+    if(key === 'name') COLW.nameAuto = false;
+    COLW[key] = w;
+    applyCols();
+  };
+  const onUp = () => {
+    document.removeEventListener('mousemove', onMove, true);
+    document.removeEventListener('mouseup', onUp, true);
+    document.body.classList.remove('col-resizing');
+    if(grip && grip.classList) grip.classList.remove('dragging');
+    const moved = !!(COL_DRAG && COL_DRAG.moved);
+    COL_DRAG = null;
+    if(moved){ saveColW(); SORT_GUARD = Date.now() + 150; } // 拖拽结束瞬间合成的 click 不排序（150ms 内）
+  };
+  document.addEventListener('mousemove', onMove, true);
+  document.addEventListener('mouseup', onUp, true);
+}
+
+// 双击手柄 = 该列恢复默认宽度
+function resetColWidth(key){
+  if(!COL_MIN[key]) return;
+  if(key === 'name'){ COLW.nameAuto = true; COLW.name = COL_DEF.name; }
+  else COLW[key] = COL_DEF[key];
+  applyCols(); saveColW();
+}
+
+function watchCols(){
+  if(typeof ResizeObserver === 'function'){
+    try{
+      const ro = new ResizeObserver(() => { if(COLW.nameAuto && !COL_DRAG) applyCols(); });
+      ro.observe($('#tableWrap'));
+    } catch(e){}
+  }
+  window.addEventListener('resize', () => { if(COLW.nameAuto && !COL_DRAG) applyCols(); });
+}
+
+// ---------------- 排序 ----------------
+function sevRankDiff(a, b){
+  const ra = SEV_RANK[a.severity], rb = SEV_RANK[b.severity];
+  return (ra == null ? 9 : ra) - (rb == null ? 9 : rb);
+}
+const cmpText = f => (a, b) => String(a[f] || '').toLowerCase()
+  .localeCompare(String(b[f] || '').toLowerCase(), 'zh-CN', {numeric:true});
+
+function sortRows(rows){
+  const dir = SORT.dir;
+  if(!SORT.key || !dir) return rows;   // 默认顺序保持后端给的 severity 顺序
+  if(SORT.key === 'state'){
+    // 状态：severity 权重为主，同权重按缺失体积降序（方向只作用在权重上）
+    rows.sort((a, b) => (sevRankDiff(a, b) * dir) || ((b.missingBytes || 0) - (a.missingBytes || 0)));
+    return rows;
+  }
+  let base;
+  if(SORT.key === 'name') base = cmpText('name');
+  else if(SORT.key === 'cat') base = cmpText('category');
+  else if(SORT.key === 'size') base = (a, b) => (a.size || 0) - (b.size || 0);
+  else base = (a, b) => ((a.missingBytes || 0) - (b.missingBytes || 0)) || ((a.missingCount || 0) - (b.missingCount || 0));
+  rows.sort((a, b) => (base(a, b) || 0) * dir);
+  return rows;
+}
+
+function updateSortUI(){
+  document.querySelectorAll('th[data-sort]').forEach(th => {
+    const on = (SORT.key === th.dataset.sort) && SORT.dir !== 0;
+    th.setAttribute('aria-sort', on ? (SORT.dir > 0 ? 'ascending' : 'descending') : 'none');
+    th.classList.toggle('sorted', on);
+    const ind = th.querySelector('.sort-ind');
+    if(ind) ind.textContent = on ? (SORT.dir > 0 ? '▲' : '▼') : '';
+  });
+}
+
+// 点击循环：首次升序 → 再点降序 → 再点回默认
+function toggleSort(key){
+  if(!SORT_COLS[key]) return;
+  if(SORT.key !== key) SORT = {key, dir:1};
+  else if(SORT.dir === 1) SORT.dir = -1;
+  else SORT = {key:null, dir:0};
+  updateSortUI();
+  render();
+}
+
+$('#tbl').querySelector('thead').addEventListener('click', e => {
+  if(Date.now() < SORT_GUARD) return;
+  const th = e.target.closest('th[data-sort]');
+  if(!th || e.target.closest('.grip')) return;
+  toggleSort(th.dataset.sort);
+});
+// 键盘可达：表头 focus 后 Enter / 空格 切换排序
+$('#tbl').querySelector('thead').addEventListener('keydown', e => {
+  if(e.key !== 'Enter' && e.key !== ' ') return;
+  const th = e.target.closest('th[data-sort]');
+  if(!th) return;
+  e.preventDefault();
+  toggleSort(th.dataset.sort);
+});
+
+bindGrips();
+applyCols();
+watchCols();
+updateSortUI();
 
 function escapeHtml(s){ return String(s||'').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 
