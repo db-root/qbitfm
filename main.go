@@ -174,8 +174,14 @@ func qbitLogin(ctx context.Context) error {
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 256))
+	// qBittorrent 5.x 登录成功返回 204 No Content（空 body），4.x 返回 200 + "Ok."。
+	// 两种都算成功；只有 200 才需要再校验 body 文案。
+	if resp.StatusCode == http.StatusNoContent {
+		loggedIn = true
+		return nil
+	}
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("qBittorrent 登录失败：HTTP %d（可能是地址或 WebUI 端口不对）", resp.StatusCode)
+		return fmt.Errorf("qBittorrent 登录失败：HTTP %d（可能是地址或 WebUI 端口不对，或 WebUI 未开启）", resp.StatusCode)
 	}
 	// 成功返回 "Ok."；账号密码错返回 "Fails."；触发了 IP 封禁会返回 "Your IP has been banned"
 	text := strings.TrimSpace(string(body))

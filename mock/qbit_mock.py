@@ -74,6 +74,12 @@ class H(BaseHTTPRequestHandler):
             if u_ok and p_ok:
                 sid = 'sid%d' % LOGIN_CALLS
                 VALID_SID.add(sid)
+                if os.environ.get('MOCK_LOGIN_204', '') == '1':
+                    # 模拟 qBittorrent 5.x：登录成功返回 204 + Set-Cookie，无 body
+                    self.send_response(204)
+                    self.send_header('Set-Cookie', 'SID=%s; path=/' % sid)
+                    self.end_headers()
+                    return
                 b = b'Ok.'
                 self.send_response(200)
                 self.send_header('Content-Type', 'text/plain')
