@@ -4,7 +4,7 @@
 
 qBittorrent 不会主动扫描磁盘，飞牛影视/相册等应用删文件时也不会通知它。于是经常出现：文件已经删了，种子列表里却还显示 **100% 做种**——直到某天触发校验或放开下载，它又把几个 G 甚至几十 G 拖回来。
 
-**qbit-audit** 用 qBittorrent WebUI API 拿到每个种子的文件清单，逐条 `stat` 真实文件，把结果分成「完好 / 部分缺失 / 整包缺失（僵尸）」三类，并在网页上一键删除僵尸种子。
+**qbit-audit** 用 qBittorrent WebUI API 拿到每个种子的文件清单，逐条 `stat` 真实文件，把结果分成「完好 / 部分缺失 / 整包缺失（僵尸）」三类（仍在下载中的种子单独标为「未下完」，不误报），并在网页上一键删除僵尸种子。
 
 ![概览](docs/images/overview.png)
 
@@ -13,10 +13,11 @@ qBittorrent 不会主动扫描磁盘，飞牛影视/相册等应用删文件时�
 ## 功能特性
 
 - **一致性巡检**：种子清单 × 磁盘实际文件，逐文件比对，秒级完成（只 stat，不读内容）
-- **三态分类**
+- **四态分类**
   - `完好`：文件齐
   - `部分缺失`：如整季包少一集（注意：这种种子在 qbit 里会整体报错停种）
   - `整包缺失（僵尸）`：文件全没了，只剩空壳
+  - `未下完`：`progress < 0.999` 且未暂停，本来就缺文件，不参与「缺失」统计（判定口径见[工作原理](#工作原理)）
 - **缺失明细分层可见**：点「查看 N 个缺失文件」展开完整路径 + 体积，可一键复制全部路径（手风琴，同时只展开一个）
 - **搜索**：按种子名 / 保存路径 / 内容路径 / 分类 / 缺失文件路径过滤，空格分隔多关键词（AND），关键词高亮
 - **删除种子**：点击即弹确认框，**默认不删文件**；勾选「同时删除磁盘文件」才连文件一起删（勾选后选项块变红警示）
@@ -60,7 +61,101 @@ qBittorrent 不会主动扫描磁盘，飞牛影视/相册等应用删文件时�
 
 关键点是 **路径拼接规则**：qbit 的 `save_path` 是分类目录（如 `/vol2/1000/qbit/电影`），文件清单里的 `name` 带种子自身文件夹（如 `僵尸大包.2023/b.mp4`），两者拼接才是真实路径。
 
-更细的设计（并发、缓存、判定口径、失败模式、安全模型）见 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)。
+### 一次巡检的完整时序
+
+```
+GET /api/v2/torrents/info                  # ① 一次拿全部种子
+  └─ 每个种子并发 GET /api/v2/torrents/files?hash=…
+       并发度 8，单种子 15s 超时            # ② 拿到文件清单（相对路径 + 大小）
+       └─ 绝对路径 = resolvePath(save_path) + "/" + name
+            └─ os.Stat(绝对路径)           # ③ 只做 stat，不读内容
+                 └─ 归类 severity → 汇总 + 排序 → JSON
+```
+
+- **并发 8**：串行几百个种子要十几秒，并发后 1–2 秒（瓶颈转移到 qbit 自身响应）
+- **单种子 15 秒超时**：某个种子拉文件清单卡住就标 `unknown`，不拖累整轮巡检
+- **只 stat 不读**：不占磁盘带宽、不影响做种；代价是判断不了内容是否损坏
+- **明细上限 200 条/种子**：整季包可能几百个文件，全量回传会让响应暴涨；超出部分只体现在 `missingCount`
+- **整轮上限 3 分钟**：`GET /api/audit` 的请求上下文超时；种子上万时可能超时，此时请缩小挂载范围
+
+### 结果缓存
+
+`GET /api/audit` 默认返回 **60 秒内**的缓存结果，避免前端反复刷新就打爆 qbit；`?refresh=1` 强制重扫。删除/暂停/继续/重新校验成功后，服务端会主动让缓存失效，前端随后自动重扫。
+
+### 判定口径（按 `main.go` 的真实判定顺序）
+
+| severity | 界面文案 | 条件 | 说明 |
+|---|---|---|---|
+| `unknown` | 无法判断 | 拉文件清单失败，或清单为空 | 元数据未就绪 / 该种子没有文件；先跳过，稍后重试 |
+| `ok` | 完好 | 缺失 0 个 | 无需操作 |
+| `incomplete` | 未下完 | `progress < 0.999` 且 `state` **不是** `paused*` / `stopped*` | 还在下载中，本来就缺文件，**不报缺失**（否则每个正在下的种子都会被误判） |
+| `zombie` | 整包缺失 | 缺失数 == 文件总数 | 空壳，建议删除种子 |
+| `partial` | 部分缺失 | 其余情况（0 < 缺失 < 总数） | 想留就暂停，不想留就删（可连文件） |
+
+注意判定**有先后**：先把「无缺失」判成 `ok`，再判「未下完」，然后才判「整包缺失」。所以一个仍在下载（`progress < 0.999`）但文件全不在的种子会显示「未下完」而不是「整包缺失」——这是刻意的，下载中的种子本来就可能文件还没落地。已经 `paused*` / `stopped*` 的种子不享受这条豁免，缺全部文件就老老实实算 `zombie`。
+
+列表排序：整包缺失 → 部分缺失 → 无法判断 → 未下完 → 完好；同级别按缺失体积降序。
+
+更细的设计（并发、缓存、失败模式、安全模型）见 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)。
+
+---
+
+## qBittorrent 侧准备
+
+qbit-audit 只通过 **qBittorrent WebUI API** 与 qbit 对话，所以第一步是让工具「合法地读到」WebUI。两种方式，**推荐方式 A**。
+
+### 方式 A：IP 白名单免登录（推荐，最省事）
+
+打开 qBittorrent：`设置 → Web UI`（Options → Web UI），勾选「跳过认证」类选项：
+
+- **「跳过本地主机上客户端的认证」**（Bypass authentication for clients on localhost）
+- **「跳过指定 IP 子网的认证」**（Bypass authentication for clients in whitelisted IP subnets），在下方的文本框里填**工具所在容器/主机的来源 IP 段**
+
+要填的是 **qbit 眼里请求来自哪个 IP**，不是工具自己以为的地址：
+
+| 工具跑在哪 | 白名单该填 |
+|---|---|
+| 与 qbit 同一台机器、`network_mode: host` | `127.0.0.1/32`（host 网络下请求确实来自本机） |
+| 独立容器（bridge 网络） | 容器的出口网段，通常是 Docker 网桥，如 `172.17.0.0/16`、`172.18.0.0/16` |
+| 另一台设备 | 该设备的局域网 IP，如 `192.168.1.0/24`；走 Tailscale 时填 `100.64.0.0/10` |
+
+> **最容易踩的坑**：容器里写 `QBIT_URL=http://127.0.0.1:10001`，但容器不是 host 网络——容器里的 `127.0.0.1` 是容器自己，请求根本到不了 qbit，白名单里的 `127.0.0.1` 也不会生效。这种组合要么改成 `network_mode: host`，要么把 `QBIT_URL` 写成宿主的局域网 / Tailscale IP（如 `http://192.168.1.5:10001`），并把该 IP 段加进白名单。
+
+免登录模式的好处：配置里不存密码，qbit 侧也不用加账号。代价是白名单一改就失效，且默认「同网段即可读」——**只在内网/可信网段这么用**。
+
+### 方式 B：账号密码（v0.3.0 起）
+
+跨网段、跨机器，或者不想开白名单时用。设两个环境变量即可：
+
+```yaml
+environment:
+  - QBIT_USER=qbit-audit
+  - QBIT_PASS=换成你的密码
+```
+
+工具会先 `POST /api/v2/auth/login` 换取 SID Cookie，之后所有请求都带着它；遇到 401/403（SID 过期、qbit 重启过）会**自动清空登录态、重新登录一次、再重放原请求**，不需要你手动干预。
+
+建议在 qbit 里**为本工具单独建一个账号**：qBittorrent 的 WebUI 账号目前没有细粒度只读权限，但独立账号至少能做到「随时单独吊销、不影响你自己的登录」，也方便从访问日志里区分来源。
+
+> 两个必须成对配置：只填 `QBIT_USER` 不填 `QBIT_PASS` 时，启动日志会打印警告，巡检会直接失败（登录不通过）。
+
+### WebUI 端口
+
+qBittorrent WebUI 默认端口是 **8080**；本项目示例统一用 **10001**（qbittorrent-nox 自定义端口的常见值）。你改过 qbit 的 WebUI 端口，就要同步改 `QBIT_URL`：
+
+```yaml
+- QBIT_URL=http://127.0.0.1:8080     # qbit 默认端口
+- QBIT_URL=http://127.0.0.1:10001    # 本项目示例
+```
+
+在**工具所在的容器/主机里**（不是你自己电脑上）验证连通性：
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:10001/api/v2/app/version
+# 200 = 通（白名单生效，或该实例没开鉴权）
+# 403 = 网络通但未授权：白名单没放行 / 需要账号密码
+# 000 = 连不上：地址或端口写错、qbit 没起、防火墙拦截
+```
 
 ---
 
@@ -129,6 +224,10 @@ go run . -addr 127.0.0.1:28080 -qbit http://127.0.0.1:18999 \
 | `-qbit` | `QBIT_URL` | `http://127.0.0.1:10001` | qBittorrent WebUI 地址 |
 | `-token` | `TOKEN` | 空（不鉴权） | 访问令牌，强烈建议设置 |
 | `-pathmap` | `PATH_MAP` | 空 | 路径映射，逗号分隔 `from=to`，可多组 |
+| `-qbit-user` | `QBIT_USER` | 空（＝IP 白名单模式） | qBittorrent WebUI 用户名；填了就走账号密码登录 |
+| `-qbit-pass` | `QBIT_PASS` | 空 | qBittorrent WebUI 密码，与 `QBIT_USER` 成对使用 |
+
+> `QBIT_USER` 与 `QBIT_PASS` **必须成对配置**：只配 user 不配 pass，登录会失败（启动日志会告警）。两者都留空时按「IP 白名单免登录」访问，详见 [qBittorrent 侧准备](#qbittorrent-侧准备)。
 
 鉴权支持三种携带方式：`?token=…`、请求头 `X-Token: …`、Cookie `token=…`。
 
@@ -141,7 +240,7 @@ go run . -addr 127.0.0.1:28080 -qbit http://127.0.0.1:18999 \
 | GET | `/` | 单页界面 |
 | GET | `/healthz` | 健康检查，返回 `ok` |
 | GET | `/api/audit` | 巡检结果（60 秒缓存）；`?refresh=1` 强制重扫 |
-| POST | `/api/torrents/delete` | 删种子，form 参数 `hashes=a|b`、`deleteFiles=true|false` |
+| POST | `/api/torrents/delete` | 删种子，form 参数 `hashes=a\|b`、`deleteFiles=true\|false` |
 | POST | `/api/torrents/pause` | 暂停种子，form 参数 `hashes=…` |
 | POST | `/api/torrents/resume` | 继续种子，form 参数 `hashes=…` |
 | POST | `/api/torrents/recheck` | 重新校验（补齐），form 参数 `hashes=…`，一次最多 3 个，不自动继续 |
@@ -166,7 +265,77 @@ curl -s "http://127.0.0.1:18099/api/audit?refresh=1&token=$TOKEN" | jq '{total,o
 ## 常见问题
 
 **Q：为什么全部种子都显示「整包缺失」？**
-路径没对上。检查容器里 `ls /vol2/1000/qbit` 是否有内容，以及是否与 qbit 保存路径完全一致；不一致就用 `PATH_MAP`。
+
+路径没对上——十次有九次是这个。qbit 报的是它自己进程眼里的路径（如 `/vol2/1000/qbit/电影`），工具必须能在**同一个绝对路径**看到同一批文件。
+
+1. 在工具容器里验证（对比 qbit 界面里显示的保存路径）：
+
+   ```bash
+   docker exec qbit-audit ls "/vol2/1000/qbit/电影"
+   # 有文件 = 路径对得上；No such file = 没挂载或挂错了
+   ```
+
+2. 路径确实不同（比如想让容器只看到 `/data/qbit`），用 `PATH_MAP` 转换：
+
+   ```yaml
+   volumes:
+     - /vol2/1000/qbit:/data/qbit:ro
+   environment:
+     - PATH_MAP=/vol2/1000/qbit=/data/qbit
+   ```
+
+   多组映射用逗号分隔：`PATH_MAP=/vol2/1000/qbit=/data/qbit,/vol1/1000/media=/data/media`。映射只改前缀，后半段原样拼接，所以 `/vol2/1000/qbit/电影/x.mkv` 会变成 `/data/qbit/电影/x.mkv`。
+
+3. 页面每行都显示「保存于 `<save_path>`」，展开缺失明细能看到工具实际 stat 的完整路径——把那个路径拿去 `ls` 一次，立刻就知道是挂载问题还是映射问题。
+
+**Q：报 403 / 连不上 qbit？**
+
+按顺序排查：
+
+- **403**：网络通了但没被授权。白名单没放行这个来源 IP（或没勾「跳过认证」），也可能开了账号密码但没配 `QBIT_USER`/`QBIT_PASS`
+- **容器里 `127.0.0.1` 不生效**：`127.0.0.1` 在容器里指容器自己。不是 `network_mode: host` 就必须写宿主的局域网 / Tailscale IP，并把该 IP 段加进白名单
+- **端口写错**：qbit WebUI 默认 8080，本项目示例是 10001；改过端口就要同步 `QBIT_URL`
+- **连不上（`000`）**：qbit 没起、监听在 `127.0.0.1` 而非 `0.0.0.0`、或防火墙拦了。用 `curl -s -o /dev/null -w '%{http_code}\n' http://<qbit地址>/api/v2/app/version` 先定位是哪一层
+
+**Q：种子一直卡在 `stalledDL`、0 个 peer，也不报错？**
+
+这是 tracker 不可达，不是本工具的问题（本工具只看文件在不在）。真实踩坑顺序：
+
+1. 先在 qbit 所在机器上测 tracker 连通性：
+
+   ```bash
+   curl -m6 -sI https://<tracker域名>/ | head -1
+   ```
+
+   - **HTTP 能通、HTTPS 超时** → 典型的 SNI 阻断/域名被干扰，需要给 qbit 配代理或换站点
+   - 两者都超时 → 域名解析或出口网络问题，先 `dig <tracker域名>` 看解析
+
+2. 再看 qbit 自己怎么认为：
+
+   ```bash
+   curl -s "http://127.0.0.1:10001/api/v2/torrents/trackers?hash=<hash>"
+   ```
+
+   每条的 `status`：`0`=disabled、`1`=not contacted、`2`=working、`3`=updating、`4`=**not working**。全是 4 就是 tracker 全挂。
+
+3. 顺便看 DHT 是否也在裸奔：
+
+   ```bash
+   curl -s "http://127.0.0.1:10001/api/v2/sync/maindata" | jq '.server_state.dht_nodes'
+   ```
+
+   `dht_nodes` 长期为 0 说明 UDP 出口也被挡，公网 BT 基本没戏。
+
+**Q：能连上 qbit，但种子就是不开始下载？**
+
+保存目录不存在，或父目录没权限——qbit 建不出目标路径就直接躺平。检查：
+
+```bash
+docker exec <qbit容器> sh -c 'test -w "<保存路径>" && echo WRITABLE || echo "NOT WRITABLE/不存在"'
+# 例：docker exec qbittorrent sh -c 'test -w "/vol2/1000/qbit/电影" && echo WRITABLE'
+```
+
+注意权限要按 **qbit 进程自己的用户**（PUID/PGID）来算，宿主机 root 能写不代表 qbit 能写。
 
 **Q：qbit 的写接口为什么老是 400？**
 qBittorrent 多数写接口只接受 `application/x-www-form-urlencoded`，传 JSON body 会直接 400。本项目已按 form 编码实现。
