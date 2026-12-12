@@ -1,11 +1,38 @@
 BINARY := qbit-audit
-VERSION ?= 0.2.0
-LDFLAGS := -s -w
 
-.PHONY: build run test fmt vet docker mock clean
+# 版本号来源优先级：make VERSION=x.y.z > git describe > 兜底常量
+# git describe 形如 v0.3.0 / v0.3.0-3-gabc1234 / v0.3.0-dirty，统一去掉前缀 v
+VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null | sed 's/^v//')
+ifeq ($(strip $(VERSION)),)
+VERSION := 0.3.0
+endif
+COMMIT ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo none)
+
+LDFLAGS := -s -w -X main.version=$(VERSION) -X main.commit=$(COMMIT)
+
+# release 目标的多平台矩阵（与 .github/workflows/release.yml 保持一致）
+PLATFORMS := linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64
+
+.PHONY: build release run test fmt vet docker docker-runtime mock clean version
 
 build:
 	CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)" -o $(BINARY) .
+
+# 本机可复现的多平台产物：dist/qbit-audit_<version>_<os>_<arch> + checksums.txt
+release:
+	rm -rf dist
+	mkdir -p dist
+	@set -e; for p in $(PLATFORMS); do \
+		os=$${p%/*}; arch=$${p#*/}; ext=""; \
+		if [ "$$os" = "windows" ]; then ext=".exe"; fi; \
+		out="dist/$(BINARY)_$(VERSION)_$${os}_$${arch}$${ext}"; \
+		echo "构建 $$out"; \
+		CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build -trimpath -ldflags "$(LDFLAGS)" -o "$$out" .; \
+	done
+	@cd dist && files=$$(ls -1 | grep -v '^checksums.txt$$') && \
+		(sha256sum $$files > checksums.txt 2>/dev/null || shasum -a 256 $$files > checksums.txt)
+	@echo "--- dist/checksums.txt ---"
+	@cat dist/checksums.txt
 
 run: build
 	./$(BINARY) -addr 127.0.0.1:18099 -qbit http://127.0.0.1:10001
@@ -19,8 +46,11 @@ fmt:
 vet:
 	go vet ./...
 
+version:
+	@echo $(VERSION)
+
 docker:
-	docker build -t qbit-audit:$(VERSION) .
+	docker build --build-arg VERSION=$(VERSION) -t qbit-audit:$(VERSION) .
 
 docker-runtime: build
 	docker build -f Dockerfile.runtime -t qbit-audit:$(VERSION) .
@@ -30,3 +60,4 @@ mock:
 
 clean:
 	rm -f $(BINARY)
+	rm -rf dist
