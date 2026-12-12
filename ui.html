@@ -30,7 +30,8 @@
   .chip.on{color:var(--fg);border-color:var(--accent);background:#16233d}
   /* 列宽可控：table-layout:fixed + <colgroup><col>，外层 .tablewrap 负责横向滚动。
      宽度由 JS(applyCols) 逐列写成 px，表格总宽 = 各列之和（不靠浏览器分配余量），所以列宽精确可控。 */
-  .tablewrap{overflow:auto;background:var(--card);border:1px solid var(--line);border-radius:10px}
+  /* max-height 让 .tablewrap 成为纵向滚动容器，表头 sticky 才能真正吸顶（否则外层不滚动，sticky 失效） */
+  .tablewrap{overflow:auto;max-height:calc(100vh - 170px);background:var(--card);border:1px solid var(--line);border-radius:10px}
   table{width:100%;border-collapse:collapse;table-layout:fixed;background:var(--card)}
   th,td{padding:9px 10px;border-bottom:1px solid var(--line);text-align:left;font-size:13px;vertical-align:top;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   td.name{white-space:normal}
