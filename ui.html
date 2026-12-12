@@ -80,6 +80,22 @@
   .chk.warn,.chk:has(input:checked){border-color:#5b2b2f;background:#2c2026}
   #mChkWrap[hidden]{display:none}
   .mActions{display:flex;gap:8px;justify-content:flex-end;margin-top:16px}
+  /* ---- 连接设置（B-003）：独立一套样式与 DOM，不复用 #modal，避免与删除/校验确认框互相污染 ---- */
+  .cfg{max-width:560px}
+  .cfg .field{margin-bottom:12px}
+  .cfg .field>label{display:block;font-size:12px;color:var(--dim);margin-bottom:4px}
+  .cfg input[type=text],.cfg input[type=password]{width:100%;background:#141922;border:1px solid #2c3444;color:var(--fg);border-radius:8px;padding:8px 10px;font-size:13px;outline:none}
+  .cfg input[type=text]:focus,.cfg input[type=password]:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(79,140,255,.15)}
+  .cfg input:disabled{opacity:.5;cursor:not-allowed}
+  .cfg input::placeholder{color:#5f6879}
+  .cfg .meta{background:#12151b;border:1px solid #232a38;border-radius:8px;padding:9px 11px;font-size:12px;color:var(--dim);line-height:1.8;word-break:break-all}
+  .cfg .meta b{color:var(--fg);font-weight:600}
+  .cfg .ro{display:none;margin-top:10px;padding:8px 10px;border:1px solid #5b5123;background:#2b2612;color:#ffdf7e;border-radius:8px;font-size:12px;line-height:1.6}
+  .cfg .res{font-size:12px;margin-top:10px;min-height:18px;color:var(--dim);line-height:1.6;word-break:break-word}
+  .cfg .res.ok{color:#7ee2a8}
+  .cfg .res.bad{color:#ff9a9a}
+  .cfg .chkline{display:flex;gap:7px;align-items:center;font-size:12px;color:var(--dim);margin-top:7px;cursor:pointer}
+  .cfg .chkline input{accent-color:var(--accent)}
 </style>
 </head>
 <body>
@@ -92,6 +108,7 @@
   <div class="spacer"></div>
   <div class="tools">
     <input id="q" type="search" placeholder="搜索种子名 / 路径 / 关键字" autocomplete="off">
+    <button id="cfgBtn" title="查看 / 修改 qBittorrent 连接信息">设置</button>
     <button id="refresh" class="primary">刷新</button>
   </div>
 </header>
@@ -151,6 +168,35 @@
     <div class="mActions">
       <button id="mCancel">取消</button>
       <button class="danger" id="mOk">确认删除</button>
+    </div>
+  </div>
+</div>
+<div id="cfgModal" class="modal-bg" hidden>
+  <div class="modal cfg">
+    <h3>qBittorrent 连接设置</h3>
+    <div class="field">
+      <label for="cfgUrl">qBittorrent 地址</label>
+      <input id="cfgUrl" type="text" placeholder="http://127.0.0.1:10001" autocomplete="off" spellcheck="false">
+    </div>
+    <div class="field">
+      <label for="cfgUser">用户名（留空 = 按 IP 白名单免登录）</label>
+      <input id="cfgUser" type="text" placeholder="admin" autocomplete="off" spellcheck="false">
+    </div>
+    <div class="field">
+      <label for="cfgPass">密码</label>
+      <input id="cfgPass" type="password" placeholder="已设置，留空表示不修改" autocomplete="new-password">
+      <label class="chkline"><input type="checkbox" id="cfgClear">清空密码并改用 IP 白名单（用户名一并清空）</label>
+    </div>
+    <div class="meta">
+      配置来源：<b id="cfgSource">-</b> · 配置文件：<b id="cfgPath">-</b><br>
+      访问令牌（TOKEN）：<b id="cfgToken">-</b> <span class="dim">（只能通过环境变量修改，界面不提供）</span>
+    </div>
+    <div class="ro" id="cfgRO"></div>
+    <div class="res" id="cfgRes"></div>
+    <div class="mActions">
+      <button id="cfgCancel">关闭</button>
+      <button id="cfgTest">测试连接</button>
+      <button id="cfgSave" class="primary">保存</button>
     </div>
   </div>
 </div>
@@ -516,7 +562,138 @@ $('#bulkDelete').onclick = () => {
   if(!zombies.length) return toast('没有整包缺失的种子');
   act('del', zombies);
 };
+// ---------------- B-003 连接设置（独立模态框，不复用 #modal） ----------------
+let CFG = null, CFG_BUSY = false;
+
+function cfgRes(msg, kind){
+  const el = $('#cfgRes');
+  el.textContent = msg || '';
+  el.className = 'res' + (kind === true ? ' ok' : (kind === false ? ' bad' : ''));
+}
+
+function cfgSetBusy(b){
+  CFG_BUSY = b;
+  $('#cfgTest').disabled = b;
+  $('#cfgTest').textContent = b ? '请求中…' : '测试连接';
+  $('#cfgSave').disabled = b || !CFG || !CFG.canWrite;
+  $('#cfgSave').style.display = (CFG && !CFG.canWrite) ? 'none' : '';
+}
+
+async function openCfg(){
+  $('#cfgModal').hidden = false;
+  cfgRes('读取配置中…');
+  cfgSetBusy(true);
+  let failed = false;
+  try {
+    CFG = await api('/api/config');
+    fillCfg(CFG);
+    cfgRes('');
+  } catch(e) {
+    failed = true;
+    cfgRes('读取配置失败：' + e.message, false);
+  } finally {
+    cfgSetBusy(false);
+  }
+  const focusEl = (!failed && CFG && CFG.canWrite) ? $('#cfgUrl') : $('#cfgTest');
+  if(focusEl) setTimeout(() => focusEl.focus(), 50);
+}
+
+function fillCfg(c){
+  $('#cfgUrl').value = c.qbitUrl || '';
+  $('#cfgUser').value = c.qbitUser || '';
+  $('#cfgPass').value = '';
+  $('#cfgPass').placeholder = c.hasPass ? '已设置，留空表示不修改' : '未设置（当前按 IP 白名单访问）';
+  $('#cfgClear').checked = false;
+  $('#cfgSource').textContent = c.source === 'file' ? '配置文件' : '环境变量';
+  $('#cfgPath').textContent = c.configPath || '-';
+  $('#cfgToken').textContent = c.tokenEnabled ? '已启用' : '未启用';
+  const ro = !c.canWrite;
+  ['#cfgUrl', '#cfgUser', '#cfgPass', '#cfgClear'].forEach(s => { $(s).disabled = ro; });
+  $('#cfgSave').disabled = ro;
+  $('#cfgSave').style.display = ro ? 'none' : '';
+  $('#cfgRO').style.display = ro ? 'block' : 'none';
+  $('#cfgRO').textContent = ro
+    ? ('配置目录只读：' + (c.readonlyReason || '不可写') + '。这里只能测试连接；要能保存，请给容器挂载可写目录并设置 CONFIG_FILE。')
+    : '';
+}
+
+function cfgPayload(){
+  return {
+    qbitUrl: $('#cfgUrl').value.trim(),
+    qbitUser: $('#cfgUser').value.trim(),
+    qbitPass: $('#cfgPass').value,
+    clearPass: $('#cfgClear').checked
+  };
+}
+
+function cfgClose(){
+  if(CFG_BUSY) return;
+  $('#cfgModal').hidden = true;
+}
+
+async function cfgTest(){
+  if(CFG_BUSY) return;
+  const p = cfgPayload();
+  if(!p.qbitUrl) return cfgRes('请先填 qBittorrent 地址', false);
+  cfgSetBusy(true);
+  cfgRes('测试中…');
+  try {
+    const r = await api('/api/config/test', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(p)});
+    if(r && r.ok){
+      cfgRes('连接成功 · 版本 ' + (r.version || '未知') + ' · 种子 ' + (r.torrents == null ? '?' : r.torrents) + ' 个 · ' +
+        (r.authMode === 'account' ? '账号密码' : 'IP 白名单'), true);
+    } else {
+      cfgRes('失败：' + ((r && r.message) || '未知原因'), false);
+    }
+  } catch(e){
+    cfgRes('失败：' + e.message, false);
+  } finally {
+    cfgSetBusy(false);
+  }
+}
+
+async function cfgSave(){
+  if(CFG_BUSY) return;
+  if(!CFG || !CFG.canWrite) return cfgRes('配置目录不可写，无法保存', false);
+  const p = cfgPayload();
+  if(!p.qbitUrl) return cfgRes('请先填 qBittorrent 地址', false);
+  if(p.clearPass && p.qbitPass) return cfgRes('勾了「清空密码」就不要再填新密码', false);
+  cfgSetBusy(true);
+  cfgRes('保存中…');
+  try {
+    const r = await api('/api/config', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(p)});
+    const t = (r && r.test) || {};
+    $('#cfgModal').hidden = true;
+    if(t.ok){
+      toast('配置已保存并生效（' + (t.version || '版本未知') + ' · 种子 ' + (t.torrents == null ? '?' : t.torrents) + ' 个）');
+    } else {
+      toast('配置已保存，但连接测试失败：' + (t.message || '未知原因'), true);
+    }
+    await load(true); // 保存成功后自动重扫一次
+  } catch(e){
+    cfgRes('保存失败：' + e.message, false);
+  } finally {
+    cfgSetBusy(false);
+  }
+}
+
+$('#cfgBtn').onclick = openCfg;
+$('#cfgCancel').onclick = cfgClose;
+$('#cfgTest').onclick = cfgTest;
+$('#cfgSave').onclick = cfgSave;
+$('#cfgModal').onclick = e => { if(e.target.id === 'cfgModal') cfgClose(); };
+['#cfgUrl', '#cfgUser', '#cfgPass'].forEach(s => $(s).addEventListener('keydown', e => {
+  if(e.key === 'Enter'){ e.preventDefault(); cfgTest(); }
+}));
+document.addEventListener('keydown', e => {
+  if(e.key === 'Escape' && !$('#cfgModal').hidden) cfgClose();
+});
+
+// 支持 #settings 直达（便于收藏 / 运维发链接 / 截图验证）：等价于用户点一次「设置」
+if(location.hash === '#settings') setTimeout(() => $('#cfgBtn').click(), 400);
+
 load();
+
 </script>
 </body>
 </html>
