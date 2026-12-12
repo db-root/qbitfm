@@ -40,6 +40,58 @@
 
 ---
 
+## 2.1 qBittorrent 鉴权与重登（账号密码模式，v0.3.0+）
+
+默认情况下工具按「**IP 白名单免登录**」访问 WebUI：不登录、不带 Cookie，请求能否被接受完全取决于 qbit 的 `WebUI\AuthSubnetWhitelist` 配置。
+
+一旦配置了 `QBIT_USER` / `QBIT_PASS`，就切换成**账号密码模式**：先登录拿 SID，之后每个请求都带 SID；SID 失效时自动重登并重放。
+
+### 登录请求
+
+```http
+POST {QBIT_URL}/api/v2/auth/login
+Content-Type: application/x-www-form-urlencoded
+Referer: {QBIT_URL}
+
+username=<QBIT_USER>&password=<QBIT_PASS>
+```
+
+细节：
+
+- **`Referer` 必须带**：qBittorrent 用它做 CSRF 防护，缺省会被拒（其它 `/api/v2/*` 请求同样会带）
+- **form 编码**：与写接口一样，不接受 JSON body
+- **成功**返回纯文本 `Ok.`，SID 通过 `Set-Cookie: SID=…` 下发
+- SID 存在进程内共享的 `net/http/cookiejar` 里（所有请求复用同一个 `http.Client`），所以一次巡检只需要一次登录
+- **失败**返回 `Fails.`（账号密码错）；连续失败会返回 `Your IP has been banned`
+- 登录过程用互斥锁串行化：并发拉文件清单时不会同时发多个登录请求（qbit 对密集登录会封 IP）
+
+### 重登策略
+
+| 场景 | 行为 |
+|---|---|
+| 任意请求前 | `ensureLogin`：尚未登录成功过就先登录；白名单模式下是空操作 |
+| 收到 **401 / 403** | 清空登录态 → 立即重登 → **重放原请求一次** |
+| 重登后仍 401 / 403 | 直接返回错误，不再重试（避免死循环打爆 qbit） |
+| 未配置 `QBIT_USER` | 完全跳过登录逻辑，401/403 原样上抛——这时该去查白名单 |
+
+重放对 GET 和 POST 都覆盖：请求体在代码里以字节切片保存、每次尝试都重新构造 reader，所以不会出现「body 已被读空」。qbit 的写接口（`delete` / `stop` / `start` / `recheck`）语义上是幂等的「设置目标状态」，重放一次不会产生额外副作用。
+
+### 失败文案分级
+
+排查时先看日志/响应里的文案，基本能定位到哪一层：
+
+| 情况 | 返回的文案 | 通常原因 |
+|---|---|---|
+| 连不上 | `连接 qBittorrent 失败：…` | 地址/端口错、qbit 没起、容器网络不通 |
+| HTTP 状态非 200 | `qBittorrent 登录失败：HTTP N（可能是地址或 WebUI 端口不对）` | 打到了别的服务，或端口写错 |
+| 响应体 `Fails.` | `qBittorrent 登录失败：用户名或密码不正确` | 密码错；也常见于只配了 user 没配 pass |
+| 响应体含 `banned` | `…来源 IP 已被封禁（多次失败触发）…` | 连续登录失败触发 qbit 的 IP 封禁，需换 IP 或在 qbit 里解除 |
+| 未配账号时的 401/403 | `qbit /api/v2/… -> HTTP 401` / `403` | 白名单没放行来源 IP |
+
+凭据只存在于进程内存：不写盘、不进日志。启动日志只打印 `qbit-auth=账号密码` 或 `qbit-auth=IP 白名单`。
+
+---
+
 ## 3. 巡检流水线
 
 ```
@@ -77,11 +129,24 @@ list torrents ──► 每个种子并发拉 files（信号量 8）──► st
 | severity | 条件 | 界面 | 处置建议 |
 |---|---|---|---|
 | `ok` | 缺失 0 | 完好 | 无需操作 |
+| `incomplete` | `progress < 0.999` 且 `state` 不以 `paused` / `stopped` 开头 | 未下完 | 等它下完；不提供处置入口 |
 | `partial` | 0 < 缺失 < 总数 | 部分缺失 | 想保留就暂停；不想留就删种子（可连文件） |
 | `zombie` | 缺失 == 总数 | 整包缺失 | 直接删种子 |
-| `unknown` | 拿不到文件清单 | 无法判断 | 稍后重试 |
+| `unknown` | 拿不到文件清单，或清单为空 | 无法判断 | 稍后重试 |
 
-排序：僵尸 → 部分缺失 → 无法判断 → 完好；同级别按缺失体积降序。
+判定有**严格先后顺序**（与 `main.go` 一致）：
+
+```
+拿不到清单 / 清单为空      → unknown
+缺失 0                    → ok
+progress < 0.999 且未暂停  → incomplete
+缺失 == 总数               → zombie
+其余                      → partial
+```
+
+所以「还在下载、文件又全不在磁盘」的种子会被判成 `incomplete` 而不是 `zombie`——下载中的种子本来就可能文件还没落地，报缺失是纯噪声。已 `paused*` / `stopped*` 的种子不享受这条豁免，会照常落入 `zombie`。
+
+排序：整包缺失 → 部分缺失 → 无法判断 → 未下完 → 完好；同级别按缺失体积降序。
 
 ---
 
