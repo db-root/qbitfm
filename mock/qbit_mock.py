@@ -23,6 +23,7 @@ FILES = {
 AUTH_MODE = os.environ.get('MOCK_AUTH', '') == '1'
 MOCK_USER = os.environ.get('MOCK_USER', 'admin')
 MOCK_PASS = os.environ.get('MOCK_PASS', 'secret')
+MOCK_VERSION = os.environ.get('MOCK_VERSION', 'v5.3.1')  # 真实 qbit 的 /app/version 是纯文本
 VALID_SID = set()   # 已登录的 SID 集合；清空即模拟会话过期
 LOGIN_CALLS = 0
 
@@ -60,7 +61,12 @@ class H(BaseHTTPRequestHandler):
         if u.path.endswith('/torrents/info'): return self._json(TORRENTS)
         if u.path.endswith('/torrents/files'):
             h=parse_qs(u.query).get('hash',[''])[0]; return self._json(FILES.get(h,[]))
-        if u.path.endswith('/app/version'): return self._json({"version":"mock"})
+        # 与真实 qBittorrent 一致：纯文本 HTTP 200，例如 v5.3.1（需要登录，走上面的 _authed 检查）
+        if u.path.endswith('/app/version'):
+            b = MOCK_VERSION.encode()
+            self.send_response(200); self.send_header('Content-Type','text/plain')
+            self.send_header('Content-Length',str(len(b))); self.end_headers(); self.wfile.write(b)
+            return
         self.send_response(404); self.end_headers()
     def do_POST(self):
         n=int(self.headers.get('Content-Length') or 0); body=self.rfile.read(n).decode()
@@ -103,4 +109,5 @@ class H(BaseHTTPRequestHandler):
                 if t['hash'] in hashes: t['state']='checkingUP'
         self.send_response(200); self.send_header('Content-Length','0'); self.end_headers()
 
-HTTPServer(('127.0.0.1', 18999), H).serve_forever()
+MOCK_PORT = int(os.environ.get('MOCK_PORT', '18999'))  # 需要同时跑多个 mock 场景时改这个
+HTTPServer(('127.0.0.1', MOCK_PORT), H).serve_forever()

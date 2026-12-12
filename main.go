@@ -51,6 +51,11 @@ type config struct {
 	// 一旦填写，所有请求都会带上登录得到的 SID Cookie；遇到 401/403 自动重新登录一次。
 	user string
 	pass string
+	// configFile 是连接信息配置文件（-config / CONFIG_FILE）的路径；
+	// source 是当前生效的连接信息来源：file（配置文件）或 env（环境变量/启动参数）。
+	// 注意：TOKEN 只能来自环境变量，不进配置文件、也不允许在界面上改，避免把自己锁在门外。
+	configFile string
+	source     string
 }
 
 var cfg config
@@ -144,31 +149,69 @@ var (
 	cacheAt  time.Time
 )
 
-// qbitClient 带 Cookie Jar：qBittorrent 用账号密码登录后，SID 存在 Cookie 里。
-var qbitClient = func() *http.Client {
+// newQbitClient 带 Cookie Jar：qBittorrent 用账号密码登录后，SID 存在 Cookie 里。
+func newQbitClient() *http.Client {
 	jar, _ := cookiejar.New(nil)
 	return &http.Client{Jar: jar}
-}()
+}
+
+var (
+	clientMu   sync.RWMutex
+	qbitClient = newQbitClient()
+)
+
+// qbitHTTP 取当前使用的 HTTP 客户端（配置变更时会整体换掉，换掉即丢掉旧 SID）。
+func qbitHTTP() *http.Client {
+	clientMu.RLock()
+	defer clientMu.RUnlock()
+	return qbitClient
+}
+
+// resetQbitSession 丢掉 Cookie Jar 与登录态：连接信息变更后强制用新账号重新登录。
+func resetQbitSession() {
+	clientMu.Lock()
+	qbitClient = newQbitClient()
+	clientMu.Unlock()
+	loginMu.Lock()
+	loggedIn = false
+	loginMu.Unlock()
+}
+
+// connMu 保护「可热更新」的连接信息（qbit 地址 / 用户名 / 密码 / 来源）。
+// TOKEN 与 pathMap 只在启动时设定，不参与热更新。
+var connMu sync.RWMutex
+
+// connNow 取当前生效的连接信息快照。
+func connNow() (qbitURL, user, pass, source string) {
+	connMu.RLock()
+	defer connMu.RUnlock()
+	return cfg.qbit, cfg.user, cfg.pass, cfg.source
+}
+
+// setConn 热更新连接信息（保存配置后调用）。
+func setConn(qbitURL, user, pass, source string) {
+	connMu.Lock()
+	cfg.qbit, cfg.user, cfg.pass, cfg.source = qbitURL, user, pass, source
+	connMu.Unlock()
+}
 
 var (
 	loginMu  sync.Mutex
 	loggedIn bool
 )
 
-// qbitLogin 用账号密码登录 qBittorrent WebUI，成功后 SID 落在 Cookie Jar 里。
+// loginQbit 用账号密码登录 qBittorrent WebUI，成功后 SID 落在传入 client 的 Cookie Jar 里。
 // 注意：qbit 会校验 Referer 防 CSRF；请求体必须是 form 编码。
-func qbitLogin(ctx context.Context) error {
-	loginMu.Lock()
-	defer loginMu.Unlock()
-	base := strings.TrimRight(cfg.qbit, "/")
-	form := url.Values{"username": {cfg.user}, "password": {cfg.pass}}
+// 抽成独立函数是为了「测试连接」能用一次性 client 试新账号，而不打扰正在使用的会话。
+func loginQbit(ctx context.Context, client *http.Client, base, user, pass string) error {
+	form := url.Values{"username": {user}, "password": {pass}}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/api/v2/auth/login", strings.NewReader(form.Encode()))
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Referer", base)
-	resp, err := qbitClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("连接 qBittorrent 失败：%w", err)
 	}
@@ -177,7 +220,6 @@ func qbitLogin(ctx context.Context) error {
 	// qBittorrent 5.x 登录成功返回 204 No Content（空 body），4.x 返回 200 + "Ok."。
 	// 两种都算成功；只有 200 才需要再校验 body 文案。
 	if resp.StatusCode == http.StatusNoContent {
-		loggedIn = true
 		return nil
 	}
 	if resp.StatusCode != http.StatusOK {
@@ -187,7 +229,6 @@ func qbitLogin(ctx context.Context) error {
 	text := strings.TrimSpace(string(body))
 	switch {
 	case strings.HasPrefix(text, "Ok"):
-		loggedIn = true
 		return nil
 	case strings.Contains(text, "banned"):
 		return fmt.Errorf("qBittorrent 登录失败：来源 IP 已被封禁（多次失败触发），换 IP 或在 qbit 里解除")
@@ -196,9 +237,21 @@ func qbitLogin(ctx context.Context) error {
 	}
 }
 
+// qbitLogin 用当前生效的连接信息登录，并把登录态记在全局。
+func qbitLogin(ctx context.Context) error {
+	loginMu.Lock()
+	defer loginMu.Unlock()
+	base, user, pass, _ := connNow()
+	if err := loginQbit(ctx, qbitHTTP(), strings.TrimRight(base, "/"), user, pass); err != nil {
+		return err
+	}
+	loggedIn = true
+	return nil
+}
+
 // ensureLogin 仅在配置了账号密码时生效；白名单模式下是空操作。
 func ensureLogin(ctx context.Context) error {
-	if cfg.user == "" {
+	if _, user, _, _ := connNow(); user == "" {
 		return nil
 	}
 	loginMu.Lock()
@@ -215,7 +268,8 @@ func qbitDo(ctx context.Context, method, path string, body []byte, contentType s
 	if err := ensureLogin(ctx); err != nil {
 		return nil, err
 	}
-	base := strings.TrimRight(cfg.qbit, "/")
+	qbitBase, user, _, _ := connNow()
+	base := strings.TrimRight(qbitBase, "/")
 	for attempt := 0; ; attempt++ {
 		var rdr io.Reader
 		if body != nil {
@@ -229,12 +283,12 @@ func qbitDo(ctx context.Context, method, path string, body []byte, contentType s
 			req.Header.Set("Content-Type", contentType)
 		}
 		req.Header.Set("Referer", base)
-		resp, err := qbitClient.Do(req)
+		resp, err := qbitHTTP().Do(req)
 		if err != nil {
 			return nil, err
 		}
 		// SID 过期：重新登录后重放一次请求
-		if (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden) && cfg.user != "" && attempt == 0 {
+		if (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden) && user != "" && attempt == 0 {
 			resp.Body.Close()
 			loginMu.Lock()
 			loggedIn = false
@@ -434,14 +488,408 @@ func env(key, def string) string {
 	return def
 }
 
+// ---------------- 连接信息：配置文件 / 界面查看与修改（B-003） ----------------
+
+// defaultConfigFile 是连接信息配置文件的默认路径。
+// 容器里 /config 是唯一可写目录（根文件系统 read_only），因此默认放这里。
+const defaultConfigFile = "/config/qbitfm.json"
+
+// connFile 是配置文件的结构（也是 /api/config/test 与 POST /api/config 的请求体）。
+// 密码只在这里和内存里出现，任何响应/日志都不得回显。
+type connFile struct {
+	QbitURL  string `json:"qbitUrl"`
+	QbitUser string `json:"qbitUser"`
+	QbitPass string `json:"qbitPass"`
+}
+
+// connReq 是写接口的请求体：比配置文件多一个 clearPass（显式清空密码）。
+type connReq struct {
+	QbitURL   string `json:"qbitUrl"`
+	QbitUser  string `json:"qbitUser"`
+	QbitPass  string `json:"qbitPass"`
+	ClearPass bool   `json:"clearPass"`
+}
+
+func readConnFile(path string) (connFile, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return connFile{}, err
+	}
+	var c connFile
+	if err := json.Unmarshal(b, &c); err != nil {
+		return connFile{}, fmt.Errorf("配置文件不是合法 JSON：%v", err)
+	}
+	return c, nil
+}
+
+// writeConnFile 原子写入：先写 <path>.tmp 再 rename，权限固定 0600。
+func writeConnFile(path string, c connFile) error {
+	b, err := json.MarshalIndent(c, "", "  ")
+	if err != nil {
+		return err
+	}
+	b = append(b, '\n')
+	tmp := path + ".tmp"
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(b); err != nil {
+		f.Close()
+		os.Remove(tmp)
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		os.Remove(tmp)
+		return err
+	}
+	if err := f.Close(); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	// OpenFile 的权限只对「新建」生效；已有 tmp 时要再 chmod 一次，确保 0600。
+	if err := os.Chmod(tmp, 0o600); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
+// configWritable 判断配置目录能不能写（read_only 容器里不挂 /config 就是不能写）。
+// 返回的第二项是给人看的原因，如「/config 目录不存在」。
+func configWritable(path string) (bool, string) {
+	dir := filepath.Dir(path)
+	st, err := os.Stat(dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return false, dir + " 目录不存在"
+		}
+		return false, fmt.Sprintf("%s 目录无法访问（%v）", dir, err)
+	}
+	if !st.IsDir() {
+		return false, dir + " 不是目录"
+	}
+	f, err := os.CreateTemp(dir, ".qbitfm-write-test-*")
+	if err != nil {
+		return false, fmt.Sprintf("%s 目录不可写（%v）", dir, err)
+	}
+	name := f.Name()
+	f.Close()
+	os.Remove(name)
+	return true, ""
+}
+
+// normalizeQbitURL 校验并规范化 qbit 地址：必须 http/https、可解析、有 Host，末尾斜杠去掉。
+func normalizeQbitURL(raw string) (string, error) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "", fmt.Errorf("qBittorrent 地址不能为空")
+	}
+	low := strings.ToLower(s)
+	if !strings.HasPrefix(low, "http://") && !strings.HasPrefix(low, "https://") {
+		return "", fmt.Errorf("地址必须以 http:// 或 https:// 开头")
+	}
+	u, err := url.Parse(s)
+	if err != nil {
+		return "", fmt.Errorf("地址无法解析：%v", err)
+	}
+	if u.Host == "" {
+		return "", fmt.Errorf("地址缺少主机名或端口，例如 http://127.0.0.1:10001")
+	}
+	return strings.TrimRight(s, "/"), nil
+}
+
+// authModeOf 账号密码模式 = account，未填用户名 = 白名单模式 whitelist。
+func authModeOf(user string) string {
+	if strings.TrimSpace(user) != "" {
+		return "account"
+	}
+	return "whitelist"
+}
+
+type qbitProbe struct {
+	Version  string
+	Torrents int
+}
+
+// httpGetAll 发 GET 并读回（限 1MB），返回状态码与 body。
+func httpGetAll(ctx context.Context, client *http.Client, rawurl string) (int, []byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawurl, nil)
+	if err != nil {
+		return 0, nil, err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	return resp.StatusCode, b, err
+}
+
+// qbitStatusErr 把 qbit 的状态码翻译成人话（错误信息里不出现任何凭据）。
+func qbitStatusErr(code int, hasUser bool) error {
+	switch {
+	case code == http.StatusOK:
+		return nil
+	case code == http.StatusUnauthorized || code == http.StatusForbidden:
+		if hasUser {
+			return fmt.Errorf("qBittorrent 拒绝访问（HTTP %d）：账号或密码不对，或该 IP 不在 WebUI 白名单、被临时封禁", code)
+		}
+		return fmt.Errorf("qBittorrent 要求登录（HTTP %d）：请填写用户名密码，或把来源 IP 加入 WebUI 的 IP 白名单", code)
+	default:
+		return fmt.Errorf("qBittorrent 返回 HTTP %d", code)
+	}
+}
+
+// parseVersionBody 兼容两种 /app/version 返回：真实 qbit 是纯文本 v5.3.1，mock 是 JSON。
+func parseVersionBody(b []byte) string {
+	s := strings.TrimSpace(string(b))
+	if s == "" {
+		return ""
+	}
+	if strings.HasPrefix(s, "{") {
+		var v struct {
+			Version string `json:"version"`
+		}
+		if json.Unmarshal(b, &v) == nil && v.Version != "" {
+			return v.Version
+		}
+	}
+	if len(s) > 64 {
+		s = s[:64]
+	}
+	return s
+}
+
+// probeQbit 用一套独立的 Cookie Jar 试连（登录 → 版本 → 种子数），
+// 不影响正在使用的会话：测试失败也不会把现有登录态弄脏。
+func probeQbit(ctx context.Context, rawURL, user, pass string) (qbitProbe, error) {
+	var pr qbitProbe
+	base := strings.TrimRight(rawURL, "/")
+	client := newQbitClient()
+	if user != "" {
+		if err := loginQbit(ctx, client, base, user, pass); err != nil {
+			return pr, err
+		}
+	}
+	code, body, err := httpGetAll(ctx, client, base+"/api/v2/app/version")
+	if err != nil {
+		return pr, fmt.Errorf("连接 qBittorrent 失败：%v", err)
+	}
+	if err := qbitStatusErr(code, user != ""); err != nil {
+		return pr, err
+	}
+	pr.Version = parseVersionBody(body)
+
+	code, body, err = httpGetAll(ctx, client, base+"/api/v2/torrents/info")
+	if err != nil {
+		return pr, fmt.Errorf("连接 qBittorrent 失败：%v", err)
+	}
+	if err := qbitStatusErr(code, user != ""); err != nil {
+		return pr, err
+	}
+	var ts []torrent
+	if err := json.Unmarshal(body, &ts); err != nil {
+		return pr, fmt.Errorf("种子列表无法解析（地址可能指向了别的服务）：%v", err)
+	}
+	pr.Torrents = len(ts)
+	return pr, nil
+}
+
+// connView 是 GET /api/config 的响应（永不含密码，只有 hasPass 布尔）。
+type connView struct {
+	Source         string `json:"source"`
+	ConfigPath     string `json:"configPath"`
+	CanWrite       bool   `json:"canWrite"`
+	QbitURL        string `json:"qbitUrl"`
+	QbitUser       string `json:"qbitUser"`
+	HasPass        bool   `json:"hasPass"`
+	AuthMode       string `json:"authMode"`
+	TokenEnabled   bool   `json:"tokenEnabled"`
+	ReadonlyReason string `json:"readonlyReason"`
+}
+
+// connTestResp 是 POST /api/config/test 的响应；test 失败也返回 200，方便前端直接展示原因。
+type connTestResp struct {
+	OK       bool   `json:"ok"`
+	Message  string `json:"message"`
+	Version  string `json:"version,omitempty"`
+	Torrents *int   `json:"torrents,omitempty"`
+	AuthMode string `json:"authMode"`
+}
+
+func handleConfigGet(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		writeJSON(w, 405, map[string]string{"error": "GET only"})
+		return
+	}
+	qbitURL, user, pass, source := connNow()
+	canWrite, reason := configWritable(cfg.configFile)
+	writeJSON(w, 200, connView{
+		Source:         source,
+		ConfigPath:     cfg.configFile,
+		CanWrite:       canWrite,
+		QbitURL:        qbitURL,
+		QbitUser:       user,
+		HasPass:        pass != "",
+		AuthMode:       authModeOf(user),
+		TokenEnabled:   cfg.token != "",
+		ReadonlyReason: reason,
+	})
+}
+
+func decodeConnReq(r *http.Request) (connReq, error) {
+	var req connReq
+	dec := json.NewDecoder(io.LimitReader(r.Body, 64<<10))
+	if err := dec.Decode(&req); err != nil {
+		return req, fmt.Errorf("请求体不是合法 JSON")
+	}
+	return req, nil
+}
+
+func handleConfigTest(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, 405, map[string]string{"error": "POST only"})
+		return
+	}
+	req, err := decodeConnReq(r)
+	if err != nil {
+		writeJSON(w, 400, map[string]string{"error": err.Error()})
+		return
+	}
+	rawURL, err := normalizeQbitURL(req.QbitURL)
+	if err != nil {
+		writeJSON(w, 400, map[string]string{"error": err.Error()})
+		return
+	}
+	user := strings.TrimSpace(req.QbitUser)
+	// 留空 = 沿用当前密码（界面上「已设置，留空表示不修改」）；勾了 clearPass 才是真的空密码。
+	pass := req.QbitPass
+	if req.ClearPass {
+		// 「清空密码」= 切回 IP 白名单模式：用户名也一并清掉，
+		// 否则会留下「有用户名、空密码」这种登录必然失败的组合。
+		user, pass = "", ""
+	} else if pass == "" {
+		if _, _, curPass, _ := connNow(); curPass != "" {
+			pass = curPass
+		}
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	pr, perr := probeQbit(ctx, rawURL, user, pass)
+	resp := connTestResp{OK: perr == nil, Message: "连接成功", AuthMode: authModeOf(user)}
+	if perr != nil {
+		resp.Message = perr.Error()
+	} else {
+		resp.Version = pr.Version
+		n := pr.Torrents
+		resp.Torrents = &n
+	}
+	writeJSON(w, 200, resp)
+}
+
+func handleConfigSave(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, 405, map[string]string{"error": "POST only"})
+		return
+	}
+	req, err := decodeConnReq(r)
+	if err != nil {
+		writeJSON(w, 400, map[string]string{"error": err.Error()})
+		return
+	}
+	rawURL, err := normalizeQbitURL(req.QbitURL)
+	if err != nil {
+		writeJSON(w, 400, map[string]string{"error": err.Error()})
+		return
+	}
+	if canWrite, reason := configWritable(cfg.configFile); !canWrite {
+		writeJSON(w, 409, map[string]string{"error": "配置目录不可写：" + reason})
+		return
+	}
+	user := strings.TrimSpace(req.QbitUser)
+	_, _, curPass, _ := connNow()
+	pass := curPass
+	switch {
+	case req.ClearPass:
+		// 同 /api/config/test：清空密码即切回 IP 白名单，用户名一并清空。
+		user, pass = "", ""
+	case req.QbitPass != "":
+		pass = req.QbitPass
+	}
+	if err := writeConnFile(cfg.configFile, connFile{QbitURL: rawURL, QbitUser: user, QbitPass: pass}); err != nil {
+		writeJSON(w, 500, map[string]string{"error": "写入配置文件失败：" + err.Error()})
+		return
+	}
+	// 写盘成功即视为已保存：即使后面测试失败也不回滚（否则用户改错一个字就丢掉整份配置）。
+	setConn(rawURL, user, pass, "file")
+	resetQbitSession() // 强制下次重新登录，避免继续用旧账号的 SID
+	cacheMu.Lock()
+	cacheRep = nil // 让 /api/audit 缓存失效，立刻按新配置重扫
+	cacheMu.Unlock()
+
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	pr, perr := probeQbit(ctx, rawURL, user, pass)
+	test := connTestResp{OK: perr == nil, Message: "连接成功", AuthMode: authModeOf(user)}
+	if perr != nil {
+		test.Message = perr.Error()
+	} else {
+		test.Version = pr.Version
+		n := pr.Torrents
+		test.Torrents = &n
+	}
+	writeJSON(w, 200, map[string]any{"ok": 1, "saved": true, "applied": true, "test": test})
+}
+
+// applyConnFile 启动时加载连接信息：配置文件存在就以文件为准，否则沿用环境变量/启动参数。
+// TOKEN 不在这里，也不接受文件覆盖。
+func applyConnFile(path string) {
+	cfg.configFile = path
+	cfg.source = "env"
+	if strings.TrimSpace(path) == "" {
+		return
+	}
+	if st, err := os.Stat(path); err != nil || st.IsDir() {
+		if err != nil && !os.IsNotExist(err) {
+			log.Printf("警告：无法访问配置文件 %s（%v），改用环境变量", path, err)
+		}
+		return
+	}
+	c, err := readConnFile(path)
+	if err != nil {
+		log.Printf("警告：配置文件 %s 读取失败（%v），改用环境变量", path, err)
+		return
+	}
+	urlStr := strings.TrimSpace(c.QbitURL)
+	if urlStr != "" {
+		if n, err := normalizeQbitURL(urlStr); err == nil {
+			urlStr = n
+		} else {
+			log.Printf("警告：配置文件里的 qbit 地址不合法（%v），仍按原样使用", err)
+		}
+		cfg.qbit = urlStr
+	}
+	cfg.user = strings.TrimSpace(c.QbitUser)
+	cfg.pass = c.QbitPass
+	cfg.source = "file"
+}
+
 func main() {
-	var addr, qbitURL, token, pathMap, qbitUser, qbitPass string
+	var addr, qbitURL, token, pathMap, qbitUser, qbitPass, configFile string
 	flag.StringVar(&addr, "addr", env("LISTEN_ADDR", "127.0.0.1:18080"), "监听地址")
 	flag.StringVar(&qbitURL, "qbit", env("QBIT_URL", "http://127.0.0.1:10001"), "qBittorrent WebUI 地址")
 	flag.StringVar(&token, "token", env("TOKEN", ""), "访问令牌（留空=不鉴权，建议只在局域网用）")
 	flag.StringVar(&pathMap, "pathmap", env("PATH_MAP", ""), "路径映射，逗号分隔 from=to，例如 /vol2/1000/qbit=/data/qbit")
 	flag.StringVar(&qbitUser, "qbit-user", env("QBIT_USER", ""), "qBittorrent WebUI 用户名（留空=按 IP 白名单免登录）")
 	flag.StringVar(&qbitPass, "qbit-pass", env("QBIT_PASS", ""), "qBittorrent WebUI 密码（配合 -qbit-user 使用）")
+	flag.StringVar(&configFile, "config", env("CONFIG_FILE", defaultConfigFile), "连接信息配置文件路径；文件存在时优先于 qbit 相关环境变量")
 	showVersion := flag.Bool("version", false, "打印版本信息后退出")
 	flag.Parse()
 
@@ -461,6 +909,8 @@ func main() {
 			cfg.pathMap[kv[0]] = kv[1]
 		}
 	}
+	// 配置文件存在则以文件为准（覆盖 QBIT_URL / QBIT_USER / QBIT_PASS）；TOKEN 只认环境变量。
+	applyConnFile(configFile)
 
 	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/" {
@@ -483,6 +933,31 @@ func main() {
 			return
 		}
 		handleAudit(w, r)
+	})
+
+	// 连接信息：查看（GET）/ 保存并立即生效（POST）
+	http.HandleFunc("/api/config", func(w http.ResponseWriter, r *http.Request) {
+		if !authOK(r) {
+			writeJSON(w, 403, map[string]string{"error": "token 无效"})
+			return
+		}
+		switch r.Method {
+		case http.MethodGet, http.MethodHead:
+			handleConfigGet(w, r)
+		case http.MethodPost:
+			handleConfigSave(w, r)
+		default:
+			writeJSON(w, 405, map[string]string{"error": "GET/POST only"})
+		}
+	})
+
+	// 连接信息：只测试不保存
+	http.HandleFunc("/api/config/test", func(w http.ResponseWriter, r *http.Request) {
+		if !authOK(r) {
+			writeJSON(w, 403, map[string]string{"error": "token 无效"})
+			return
+		}
+		handleConfigTest(w, r)
 	})
 
 	http.HandleFunc("/api/torrents/delete", func(w http.ResponseWriter, r *http.Request) {
@@ -554,11 +1029,17 @@ func main() {
 		})
 	}
 
-	if cfg.user != "" && cfg.pass == "" {
+	qURL, qUser, qPass, qSource := connNow()
+	if qUser != "" && qPass == "" {
 		log.Printf("警告：配置了 QBIT_USER 但 QBIT_PASS 为空，登录会失败")
 	}
-	log.Printf("qbitfm %s（commit %s）启动：listen=%s qbit=%s token=%v qbit-auth=%s pathmap=%v",
-		version, commit, addr, qbitURL, token != "", map[bool]string{true: "账号密码", false: "IP 白名单"}[cfg.user != ""], cfg.pathMap)
+	// 只打印来源，不打印密码
+	cfgDesc := "env"
+	if qSource == "file" {
+		cfgDesc = "file:" + configFile
+	}
+	log.Printf("qbitfm %s（commit %s）启动：listen=%s qbit=%s token=%v qbit-auth=%s pathmap=%v config=%s",
+		version, commit, addr, qURL, token != "", map[bool]string{true: "账号密码", false: "IP 白名单"}[qUser != ""], cfg.pathMap, cfgDesc)
 	if err := http.ListenAndServe(addr, nil); err != nil {
 		log.Fatal(err)
 	}
