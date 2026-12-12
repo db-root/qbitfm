@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
+	"net/http/cookiejar"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -26,6 +28,10 @@ type config struct {
 	token   string
 	pathMap map[string]string
 	timeout time.Duration
+	// qBittorrent WebUI 账号密码（可选）：留空则按「IP 白名单免登录」方式访问。
+	// 一旦填写，所有请求都会带上登录得到的 SID Cookie；遇到 401/403 自动重新登录一次。
+	user string
+	pass string
 }
 
 var cfg config
@@ -119,12 +125,106 @@ var (
 	cacheAt  time.Time
 )
 
-func qbitGet(ctx context.Context, path string, out any) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(cfg.qbit, "/")+path, nil)
+// qbitClient 带 Cookie Jar：qBittorrent 用账号密码登录后，SID 存在 Cookie 里。
+var qbitClient = func() *http.Client {
+	jar, _ := cookiejar.New(nil)
+	return &http.Client{Jar: jar}
+}()
+
+var (
+	loginMu  sync.Mutex
+	loggedIn bool
+)
+
+// qbitLogin 用账号密码登录 qBittorrent WebUI，成功后 SID 落在 Cookie Jar 里。
+// 注意：qbit 会校验 Referer 防 CSRF；请求体必须是 form 编码。
+func qbitLogin(ctx context.Context) error {
+	loginMu.Lock()
+	defer loginMu.Unlock()
+	base := strings.TrimRight(cfg.qbit, "/")
+	form := url.Values{"username": {cfg.user}, "password": {cfg.pass}}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/api/v2/auth/login", strings.NewReader(form.Encode()))
 	if err != nil {
 		return err
 	}
-	resp, err := http.DefaultClient.Do(req)
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Referer", base)
+	resp, err := qbitClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("连接 qBittorrent 失败：%w", err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 256))
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("qBittorrent 登录失败：HTTP %d（可能是地址或 WebUI 端口不对）", resp.StatusCode)
+	}
+	// 成功返回 "Ok."；账号密码错返回 "Fails."；触发了 IP 封禁会返回 "Your IP has been banned"
+	text := strings.TrimSpace(string(body))
+	switch {
+	case strings.HasPrefix(text, "Ok"):
+		loggedIn = true
+		return nil
+	case strings.Contains(text, "banned"):
+		return fmt.Errorf("qBittorrent 登录失败：来源 IP 已被封禁（多次失败触发），换 IP 或在 qbit 里解除")
+	default:
+		return fmt.Errorf("qBittorrent 登录失败：用户名或密码不正确")
+	}
+}
+
+// ensureLogin 仅在配置了账号密码时生效；白名单模式下是空操作。
+func ensureLogin(ctx context.Context) error {
+	if cfg.user == "" {
+		return nil
+	}
+	loginMu.Lock()
+	ok := loggedIn
+	loginMu.Unlock()
+	if ok {
+		return nil
+	}
+	return qbitLogin(ctx)
+}
+
+// qbitDo 统一入口：自动登录、401/403 重新登录后重试一次。
+func qbitDo(ctx context.Context, method, path string, body []byte, contentType string) (*http.Response, error) {
+	if err := ensureLogin(ctx); err != nil {
+		return nil, err
+	}
+	base := strings.TrimRight(cfg.qbit, "/")
+	for attempt := 0; ; attempt++ {
+		var rdr io.Reader
+		if body != nil {
+			rdr = strings.NewReader(string(body))
+		}
+		req, err := http.NewRequestWithContext(ctx, method, base+path, rdr)
+		if err != nil {
+			return nil, err
+		}
+		if contentType != "" {
+			req.Header.Set("Content-Type", contentType)
+		}
+		req.Header.Set("Referer", base)
+		resp, err := qbitClient.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		// SID 过期：重新登录后重放一次请求
+		if (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden) && cfg.user != "" && attempt == 0 {
+			resp.Body.Close()
+			loginMu.Lock()
+			loggedIn = false
+			loginMu.Unlock()
+			if err := qbitLogin(ctx); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		return resp, nil
+	}
+}
+
+func qbitGet(ctx context.Context, path string, out any) error {
+	resp, err := qbitDo(ctx, http.MethodGet, path, nil, "")
 	if err != nil {
 		return err
 	}
@@ -136,12 +236,7 @@ func qbitGet(ctx context.Context, path string, out any) error {
 }
 
 func qbitPost(ctx context.Context, path string, form url.Values) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(cfg.qbit, "/")+path, strings.NewReader(form.Encode()))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := qbitDo(ctx, http.MethodPost, path, []byte(form.Encode()), "application/x-www-form-urlencoded")
 	if err != nil {
 		return err
 	}
@@ -315,14 +410,17 @@ func env(key, def string) string {
 }
 
 func main() {
-	var addr, qbitURL, token, pathMap string
+	var addr, qbitURL, token, pathMap, qbitUser, qbitPass string
 	flag.StringVar(&addr, "addr", env("LISTEN_ADDR", "127.0.0.1:18080"), "监听地址")
 	flag.StringVar(&qbitURL, "qbit", env("QBIT_URL", "http://127.0.0.1:10001"), "qBittorrent WebUI 地址")
 	flag.StringVar(&token, "token", env("TOKEN", ""), "访问令牌（留空=不鉴权，建议只在局域网用）")
 	flag.StringVar(&pathMap, "pathmap", env("PATH_MAP", ""), "路径映射，逗号分隔 from=to，例如 /vol2/1000/qbit=/data/qbit")
+	flag.StringVar(&qbitUser, "qbit-user", env("QBIT_USER", ""), "qBittorrent WebUI 用户名（留空=按 IP 白名单免登录）")
+	flag.StringVar(&qbitPass, "qbit-pass", env("QBIT_PASS", ""), "qBittorrent WebUI 密码（配合 -qbit-user 使用）")
 	flag.Parse()
 
-	cfg = config{addr: addr, qbit: qbitURL, token: token, pathMap: map[string]string{}, timeout: 30 * time.Second}
+	cfg = config{addr: addr, qbit: qbitURL, token: token, pathMap: map[string]string{}, timeout: 30 * time.Second,
+		user: strings.TrimSpace(qbitUser), pass: qbitPass}
 	for _, pair := range strings.Split(pathMap, ",") {
 		if pair == "" {
 			continue
@@ -425,7 +523,11 @@ func main() {
 		})
 	}
 
-	log.Printf("qbit-audit 启动：listen=%s qbit=%s token=%v pathmap=%v", addr, qbitURL, token != "", cfg.pathMap)
+	if cfg.user != "" && cfg.pass == "" {
+		log.Printf("警告：配置了 QBIT_USER 但 QBIT_PASS 为空，登录会失败")
+	}
+	log.Printf("qbit-audit 启动：listen=%s qbit=%s token=%v qbit-auth=%s pathmap=%v",
+		addr, qbitURL, token != "", map[bool]string{true: "账号密码", false: "IP 白名单"}[cfg.user != ""], cfg.pathMap)
 	if err := http.ListenAndServe(addr, nil); err != nil {
 		log.Fatal(err)
 	}

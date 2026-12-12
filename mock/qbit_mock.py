@@ -18,6 +18,14 @@ FILES = {
              {"name":"缺一集.2025.S01/e3.mkv","size":679477248,"progress":1.0}],
  "dddd4444":[{"name":"正常剧.E01/x.mp4","size":734003200,"progress":1.0}],
 }
+# 可选：模拟「账号密码登录」模式（MOCK_AUTH=1）。
+# 开启后除 /auth/login 外的接口都要求带 SID Cookie，用来验证客户端的登录/重登逻辑。
+AUTH_MODE = os.environ.get('MOCK_AUTH', '') == '1'
+MOCK_USER = os.environ.get('MOCK_USER', 'admin')
+MOCK_PASS = os.environ.get('MOCK_PASS', 'secret')
+VALID_SID = set()   # 已登录的 SID 集合；清空即模拟会话过期
+LOGIN_CALLS = 0
+
 CALLS=[]     # 所有写接口调用记录 [(path, body)]，用于本地验证是否真的发出去了
 RECHECKS=[]  # 重新校验记录：[[hash, ...], ...]
 
@@ -25,11 +33,30 @@ class H(BaseHTTPRequestHandler):
     def log_message(self,*a): pass
     def _json(self, obj):
         b=json.dumps(obj).encode(); self.send_response(200); self.send_header('Content-Type','application/json'); self.send_header('Content-Length',str(len(b))); self.end_headers(); self.wfile.write(b)
+    def _authed(self):
+        if not AUTH_MODE:
+            return True
+        raw = self.headers.get('Cookie') or ''
+        for part in raw.split(';'):
+            k, _, v = part.strip().partition('=')
+            if k == 'SID' and v in VALID_SID:
+                return True
+        return False
+
+    def _deny(self):
+        b = b'Forbidden'
+        self.send_response(403); self.send_header('Content-Length', str(len(b))); self.end_headers(); self.wfile.write(b)
+
     def do_GET(self):
         u=urlparse(self.path)
+        if u.path == '/__reset':      # 清空已登录会话，模拟 SID 过期
+            VALID_SID.clear()
+            return self._json({"ok": 1, "valid": 0, "logins": LOGIN_CALLS})
         # 调试用：查看本进程收到的写接口调用（验证 recheck 的 hashes 与「不自动 resume」）
         if u.path == '/__calls':
             return self._json({"calls":[{"path":p,"body":b} for p,b in CALLS],"rechecks":RECHECKS})
+        if not self._authed():
+            return self._deny()
         if u.path.endswith('/torrents/info'): return self._json(TORRENTS)
         if u.path.endswith('/torrents/files'):
             h=parse_qs(u.query).get('hash',[''])[0]; return self._json(FILES.get(h,[]))
@@ -38,6 +65,28 @@ class H(BaseHTTPRequestHandler):
     def do_POST(self):
         n=int(self.headers.get('Content-Length') or 0); body=self.rfile.read(n).decode()
         u=urlparse(self.path)
+        if u.path.endswith('/auth/login'):
+            global LOGIN_CALLS
+            LOGIN_CALLS += 1
+            form = parse_qs(body)
+            u_ok = form.get('username', [''])[0] == MOCK_USER
+            p_ok = form.get('password', [''])[0] == MOCK_PASS
+            if u_ok and p_ok:
+                sid = 'sid%d' % LOGIN_CALLS
+                VALID_SID.add(sid)
+                b = b'Ok.'
+                self.send_response(200)
+                self.send_header('Content-Type', 'text/plain')
+                self.send_header('Set-Cookie', 'SID=%s; path=/' % sid)
+                self.send_header('Content-Length', str(len(b)))
+                self.end_headers(); self.wfile.write(b)
+            else:
+                b = b'Fails.'
+                self.send_response(200); self.send_header('Content-Type', 'text/plain')
+                self.send_header('Content-Length', str(len(b))); self.end_headers(); self.wfile.write(b)
+            return
+        if not self._authed():
+            return self._deny()
         CALLS.append((u.path, body)); print('POST', u.path, body, flush=True)
         form=parse_qs(body)
         if u.path.endswith('/torrents/recheck'):
