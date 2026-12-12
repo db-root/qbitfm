@@ -24,7 +24,7 @@
 ```yaml
 services:
   qbitfm:
-    image: qbitfm:0.3.1
+    image: qbitfm:0.4.0
     container_name: qbitfm
     restart: unless-stopped
     network_mode: host            # 直接访问 127.0.0.1:10001 的 qbit WebUI
@@ -32,8 +32,10 @@ services:
       LISTEN_ADDR: 0.0.0.0:18099
       QBIT_URL: http://127.0.0.1:10001
       TOKEN: ${TOKEN:?请在 .env 里设置 TOKEN}
+      CONFIG_FILE: /config/qbitfm.json    # 界面里改的连接信息存这里（见下节）
     volumes:
       - /vol2/1000/qbit:/vol2/1000/qbit:ro
+      - ./config:/config                  # 想用界面改配置就得挂；不挂则界面只读
     read_only: true               # 根文件系统只读，更保险
     security_opt:
       - no-new-privileges:true
@@ -63,7 +65,7 @@ NAS / 飞牛这类机器通常不装 Go，而多阶段 Dockerfile 需要联网�
 ~~~bash
 # 开发机（需要 Go 1.22+）
 cd ~/.openclaw/workspace/dev/qbit-audit
-VERSION=0.3.1
+VERSION=0.4.0
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.version=$VERSION" -o /tmp/qbitfm-deploy/qbitfm .
 
 # 传到目标机（先建目录，再传二进制与 runtime Dockerfile）
@@ -76,15 +78,15 @@ scp /tmp/qbitfm-deploy/qbitfm /tmp/qbitfm-deploy/Dockerfile.runtime root@<NAS-IP
 ~~~bash
 cd /vol1/1000/docker-compose-file/qbitfm
 chmod 755 qbitfm && chmod 644 Dockerfile.runtime   # 见下方「飞牛特有坑」
-docker build -f Dockerfile.runtime -t qbitfm:0.3.1 .
+docker build -f Dockerfile.runtime -t qbitfm:0.4.0 .
 docker compose up -d
 docker logs --tail 3 qbitfm
-# qbitfm 0.3.1（commit none）启动：listen=0.0.0.0:18099 qbit=http://127.0.0.1:10001 token=true qbit-auth=账号密码
+# qbitfm 0.4.0（commit none）启动：listen=0.0.0.0:18099 qbit=http://127.0.0.1:10001 token=true qbit-auth=账号密码
 ~~~
 
 arm64 机器（部分飞牛 ARM 机型）把 GOARCH 换成 arm64 即可。
 
-**做法二**：目标机能联网时直接 docker build -t qbitfm:0.3.1 .（多阶段，自动拉 golang 镜像）。
+**做法二**：目标机能联网时直接 docker build -t qbitfm:0.4.0 .（多阶段，自动拉 golang 镜像）。
 
 ### 版本号从哪来
 
@@ -159,7 +161,7 @@ chmod 600 .env      # 别让密码对同机其他用户可读
 ```yaml
 services:
   qbitfm:
-    image: qbitfm:0.3.1
+    image: qbitfm:0.4.0
     container_name: qbitfm
     restart: unless-stopped
     network_mode: host
@@ -188,6 +190,40 @@ services:
 
 ---
 
+## 用界面改连接信息（v0.4.0+）
+
+页面顶栏「设置」里可以直接看 / 测 / 改 qBittorrent 地址、用户名、密码，**保存立即生效**（不用改 `.env`、不用重启容器）。
+
+前提只有一个：**给容器挂一个可写的 `/config` 目录**（根文件系统是 `read_only: true`，不挂就没有可写的地方）：
+
+```yaml
+    environment:
+      CONFIG_FILE: /config/qbitfm.json   # 默认值，可省略
+    volumes:
+      - ./config:/config                 # 关键：没有这行 → 界面只读，只能测试
+```
+
+```bash
+mkdir -p ./config          # fnOS 上传/新建目录后确认属主可写
+docker compose up -d
+docker logs --tail 3 qbitfm | tail -1
+# ... config=file:/config/qbitfm.json  ← 已经在用配置文件（首次保存后才会出现）
+# ... config=env                      ← 还在用环境变量
+```
+
+要点：
+
+- **优先级：配置文件 > 环境变量**。`/config/qbitfm.json` 存在就以它为准，`QBIT_URL` / `QBIT_USER` / `QBIT_PASS` 会被忽略；删掉该文件并重启进程即回到环境变量
+- **`TOKEN` 只能改环境变量**：它不进配置文件、界面也不提供入口（避免改错把自己锁在门外）。界面上只显示「已启用 / 未启用」
+- 配置文件权限固定 `0600`、原子写入（`.tmp` + rename）；密码只存在里面与进程内存，接口只回 `hasPass` 布尔值，日志里不会出现
+- 备份/迁移时别把 `config/` 目录一起提交到 Git（示例 `.gitignore` 已忽略 `config/`）
+- 想切回「IP 白名单免登录」：勾选「清空密码并改用 IP 白名单」保存即可（用户名会一并清空）
+- 目录不可写时界面不会假装成功：输入框禁用、只留「测试连接」，并显示具体原因（如 `/config 目录不存在`）
+
+> **升级注意（老部署必看）**：0.3.x 的 compose 没有 `/config` 挂载。升到 0.4.0 后如果只换镜像、不补挂载，界面会是**只读**状态（能看能测、不能存）。想用界面改配置，先按上面加 `./config:/config` 与 `CONFIG_FILE`，再 `docker compose up -d`。
+>
+> 反过来，如果你习惯继续用 `.env` 管连接信息，什么都不用改：没有 `/config` 挂载、没有配置文件时，行为与 0.3.x 完全一致（`config=env`）。
+
 ## 反代为 HTTPS / 域名访问
 
 ```nginx
@@ -207,12 +243,16 @@ location /qbitfm/ {
 ```bash
 # 1) 拉新代码 / 新二进制
 # 2) 重新构建镜像
-docker build -f Dockerfile.runtime -t qbitfm:0.3.1 .
+docker build -f Dockerfile.runtime -t qbitfm:0.4.0 .
 # 3) 改 compose 里的 tag 后滚动更新
 docker compose up -d
 ```
 
 数据全在 qBittorrent 那边，本服务无状态，升级/回滚都不影响种子与文件。
+
+> **0.3.x → 0.4.0 注意**：老 compose 没有 `/config` 挂载时，新版的「设置」是只读的（能看能测、存不了）。
+> 想用界面改连接信息，升级时补上 `./config:/config` 与 `CONFIG_FILE`，详见[用界面改连接信息](#用界面改连接信息v040)。
+> 只用 `.env` 的话不需要任何改动，行为与 0.3.x 一致。
 
 ---
 
@@ -268,7 +308,7 @@ docker compose up -d             # 改过环境变量后必须重建容器
 ~~~bash
 cd /vol1/1000/docker-compose-file/qbitfm
 docker compose down            # 停并删容器
-docker rmi qbitfm:0.3.1        # 需要时再删镜像（旧 tag 保留即可秒回滚）
+docker rmi qbitfm:0.4.0        # 需要时再删镜像（旧 tag 保留即可秒回滚）
 ~~~
 
 本服务**无状态**：不写数据库、不落配置到磁盘（.env 是部署时手写的），删容器即完全还原，不影响 qbit 的种子与文件。

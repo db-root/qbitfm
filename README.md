@@ -23,6 +23,7 @@ qBittorrent 不会主动扫描磁盘，飞牛影视/相册等应用删文件时�
 - **删除种子**：点击即弹确认框，**默认不删文件**；勾选「同时删除磁盘文件」才连文件一起删（勾选后选项块变红警示）
 - **暂停 / 继续**：对「缺几个文件、以后想补」的种子做止血处理
 - **重新校验并补齐（v0.2.0）**：在「部分缺失」行展开的缺失明细区里，二级入口一键触发 qBittorrent 重新校验，缺失文件会自动回到下载队列；「整包缺失」行给文案更重的「整包重下」。确认框写明总体积 / 缺失体积 / 占带宽与磁盘 IO / PT 计入下载量，**默认不自动开始下载**，一次最多 3 个（服务端强制）
+- **界面里改连接信息（v0.4.0）**：顶栏「设置」里查看 / 测试 / 修改 qBittorrent 地址、用户名、密码，保存**立即生效**（不用改 `.env`、不用重启容器）；密码只存进权限 `0600` 的配置文件，任何接口与日志都不回显
 - **只读挂载即可运行**：删文件行为由 qBittorrent 自己执行，本工具不需要写权限
 - **单二进制 + 内嵌前端**：无 Node/Python 依赖，镜像 10MB 以内
 
@@ -32,6 +33,7 @@ qBittorrent 不会主动扫描磁盘，飞牛影视/相册等应用删文件时�
 | ![删除确认](docs/images/delete-modal.png) |
 | ![重新校验（展开明细里的二级入口）](docs/images/recheck-detail.png) |
 | ![重新校验确认框（写明代价）](docs/images/recheck-confirm.png) |
+| ![连接设置（查看 / 测试 / 修改 qBittorrent 连接信息）](docs/images/config-ui.png) |
 
 ---
 
@@ -231,6 +233,29 @@ go run . -addr 127.0.0.1:28080 -qbit http://127.0.0.1:18999 \
 
 鉴权支持三种携带方式：`?token=…`、请求头 `X-Token: …`、Cookie `token=…`。
 
+### 在界面里改连接信息（v0.4.0+）
+
+不想每次改地址/密码都编辑 `.env` 重启容器，可以在页面顶栏点 **设置**：
+
+![连接设置](docs/images/config-ui.png)
+
+- 能改：qBittorrent 地址、用户名、密码（勾「清空密码并改用 IP 白名单」可切回免登录模式）
+- 只读展示：当前配置来源（配置文件 / 环境变量）、配置文件路径、访问令牌是否启用
+- 「测试连接」只试不存，会回显 qBittorrent 版本与种子数；「保存」写盘后**立即生效**并自动重扫一次
+- **优先级：配置文件 > 环境变量**。配置文件存在就以它为准（`QBIT_URL` / `QBIT_USER` / `QBIT_PASS` 会被忽略）；删掉配置文件、重启进程即回到环境变量
+- **`TOKEN` 只能通过环境变量改**：它不进配置文件，界面也不提供修改入口——否则改错就把自己锁在门外了
+- 密码只落在配置文件里（权限 `0600`，原子写入），接口只返回「是否已设置」布尔值，日志里也不会出现
+
+配置文件默认 `/config/qbitfm.json`（`-config` / `CONFIG_FILE` 可改），内容形如：
+
+```json
+{"qbitUrl":"http://127.0.0.1:10001","qbitUser":"admin","qbitPass":"********"}
+```
+
+> 容器是 `read_only: true`，所以**必须把可写目录挂到 `/config`** 才能保存；没挂时界面照样能打开、能测试，但输入框禁用并提示原因（只读）。挂载方法见 [docs/DEPLOY.md](docs/DEPLOY.md#用界面改连接信息v040)。
+
+也可以在 URL 后面加 `#settings` 直接打开这个弹窗（例如 `http://<NAS-IP>:18099/?token=<TOKEN>#settings`），方便收藏。
+
 ---
 
 ## HTTP API
@@ -244,6 +269,9 @@ go run . -addr 127.0.0.1:28080 -qbit http://127.0.0.1:18999 \
 | POST | `/api/torrents/pause` | 暂停种子，form 参数 `hashes=…` |
 | POST | `/api/torrents/resume` | 继续种子，form 参数 `hashes=…` |
 | POST | `/api/torrents/recheck` | 重新校验（补齐），form 参数 `hashes=…`，一次最多 3 个，不自动继续 |
+| GET | `/api/config` | 查看当前连接信息（来源 / 地址 / 用户名 / 是否已设密码 / 能否保存），不回显密码 |
+| POST | `/api/config/test` | 只测试连接，JSON 体 `{qbitUrl,qbitUser,qbitPass}`；失败也返回 200 + 可读原因 |
+| POST | `/api/config` | 保存连接信息并立即生效（JSON 同上，可加 `clearPass:true`）；目录不可写返回 409 |
 
 ```bash
 curl -s "http://127.0.0.1:18099/api/audit?refresh=1&token=$TOKEN" | jq '{total,ok,partial,zombie,zombieBytes}'
