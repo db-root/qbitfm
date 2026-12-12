@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -21,6 +22,24 @@ import (
 
 //go:embed ui.html
 var uiFS embed.FS
+
+// version / commit 在构建时注入，例如：
+//
+//	go build -ldflags "-X main.version=v0.3.0 -X main.commit=abc1234"
+//
+// 源码直跑（go run .）时保持默认值，便于区分开发构建。
+var (
+	version = "dev"
+	commit  = "none"
+)
+
+// printVersion 打印版本与构建信息后退出（-version）。
+func printVersion() {
+	fmt.Printf("qbit-audit %s\n", version)
+	fmt.Printf("  commit:   %s\n", commit)
+	fmt.Printf("  go:       %s\n", runtime.Version())
+	fmt.Printf("  platform: %s/%s\n", runtime.GOOS, runtime.GOARCH)
+}
 
 type config struct {
 	addr    string
@@ -417,7 +436,13 @@ func main() {
 	flag.StringVar(&pathMap, "pathmap", env("PATH_MAP", ""), "路径映射，逗号分隔 from=to，例如 /vol2/1000/qbit=/data/qbit")
 	flag.StringVar(&qbitUser, "qbit-user", env("QBIT_USER", ""), "qBittorrent WebUI 用户名（留空=按 IP 白名单免登录）")
 	flag.StringVar(&qbitPass, "qbit-pass", env("QBIT_PASS", ""), "qBittorrent WebUI 密码（配合 -qbit-user 使用）")
+	showVersion := flag.Bool("version", false, "打印版本信息后退出")
 	flag.Parse()
+
+	if *showVersion {
+		printVersion()
+		return
+	}
 
 	cfg = config{addr: addr, qbit: qbitURL, token: token, pathMap: map[string]string{}, timeout: 30 * time.Second,
 		user: strings.TrimSpace(qbitUser), pass: qbitPass}
@@ -526,8 +551,8 @@ func main() {
 	if cfg.user != "" && cfg.pass == "" {
 		log.Printf("警告：配置了 QBIT_USER 但 QBIT_PASS 为空，登录会失败")
 	}
-	log.Printf("qbit-audit 启动：listen=%s qbit=%s token=%v qbit-auth=%s pathmap=%v",
-		addr, qbitURL, token != "", map[bool]string{true: "账号密码", false: "IP 白名单"}[cfg.user != ""], cfg.pathMap)
+	log.Printf("qbit-audit %s（commit %s）启动：listen=%s qbit=%s token=%v qbit-auth=%s pathmap=%v",
+		version, commit, addr, qbitURL, token != "", map[bool]string{true: "账号密码", false: "IP 白名单"}[cfg.user != ""], cfg.pathMap)
 	if err := http.ListenAndServe(addr, nil); err != nil {
 		log.Fatal(err)
 	}

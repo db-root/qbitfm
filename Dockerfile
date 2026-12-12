@@ -2,11 +2,14 @@
 FROM golang:1.24-alpine AS builder
 WORKDIR /src
 
+# 版本号由 CI 通过 --build-arg VERSION=x.y.z 传入，源码直构时是 dev
+ARG VERSION=dev
+
 COPY go.mod ./
 RUN go mod download
 
 COPY main.go ui.html ./
-RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /out/qbit-audit .
+RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/qbit-audit .
 
 # ---------- 运行阶段 ----------
 FROM alpine:3.20
