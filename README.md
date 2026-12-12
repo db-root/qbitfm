@@ -1,10 +1,10 @@
-# qbit-audit · qBittorrent 文件一致性巡检
+# qbitfm · qbitFM · 文件校验工具
 
 > 找出「磁盘文件已被删除、但种子还挂着」的僵尸任务，一键清理，避免数据被莫名其妙重下回来。
 
 qBittorrent 不会主动扫描磁盘，飞牛影视/相册等应用删文件时也不会通知它。于是经常出现：文件已经删了，种子列表里却还显示 **100% 做种**——直到某天触发校验或放开下载，它又把几个 G 甚至几十 G 拖回来。
 
-**qbit-audit** 用 qBittorrent WebUI API 拿到每个种子的文件清单，逐条 `stat` 真实文件，把结果分成「完好 / 部分缺失 / 整包缺失（僵尸）」三类（仍在下载中的种子单独标为「未下完」，不误报），并在网页上一键删除僵尸种子。
+**qbitfm** 用 qBittorrent WebUI API 拿到每个种子的文件清单，逐条 `stat` 真实文件，把结果分成「完好 / 部分缺失 / 整包缺失（僵尸）」三类（仍在下载中的种子单独标为「未下完」，不误报），并在网页上一键删除僵尸种子。
 
 ![概览](docs/images/overview.png)
 
@@ -102,7 +102,7 @@ GET /api/v2/torrents/info                  # ① 一次拿全部种子
 
 ## qBittorrent 侧准备
 
-qbit-audit 只通过 **qBittorrent WebUI API** 与 qbit 对话，所以第一步是让工具「合法地读到」WebUI。两种方式，**推荐方式 A**。
+qbitfm 只通过 **qBittorrent WebUI API** 与 qbit 对话，所以第一步是让工具「合法地读到」WebUI。两种方式，**推荐方式 A**。
 
 ### 方式 A：IP 白名单免登录（推荐，最省事）
 
@@ -129,7 +129,7 @@ qbit-audit 只通过 **qBittorrent WebUI API** 与 qbit 对话，所以第一步
 
 ```yaml
 environment:
-  - QBIT_USER=qbit-audit
+  - QBIT_USER=qbitfm
   - QBIT_PASS=换成你的密码
 ```
 
@@ -165,9 +165,9 @@ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:10001/api/v2/app/versi
 
 ```yaml
 services:
-  qbit-audit:
-    image: qbit-audit:latest
-    container_name: qbit-audit
+  qbitfm:
+    image: qbitfm:latest
+    container_name: qbitfm
     restart: unless-stopped
     network_mode: host          # 直接访问宿主机上的 qBittorrent WebUI
     environment:
@@ -196,7 +196,7 @@ docker compose up -d
 
 ```bash
 make build        # 需要 Go 1.22+
-./qbit-audit \
+./qbitfm \
   -addr 0.0.0.0:18099 \
   -qbit http://127.0.0.1:10001 \
   -token "$(openssl rand -hex 16)"
@@ -271,7 +271,7 @@ curl -s "http://127.0.0.1:18099/api/audit?refresh=1&token=$TOKEN" | jq '{total,o
 1. 在工具容器里验证（对比 qbit 界面里显示的保存路径）：
 
    ```bash
-   docker exec qbit-audit ls "/vol2/1000/qbit/电影"
+   docker exec qbitfm ls "/vol2/1000/qbit/电影"
    # 有文件 = 路径对得上；No such file = 没挂载或挂错了
    ```
 

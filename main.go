@@ -35,7 +35,7 @@ var (
 
 // printVersion 打印版本与构建信息后退出（-version）。
 func printVersion() {
-	fmt.Printf("qbit-audit %s\n", version)
+	fmt.Printf("qbitfm %s\n", version)
 	fmt.Printf("  commit:   %s\n", commit)
 	fmt.Printf("  go:       %s\n", runtime.Version())
 	fmt.Printf("  platform: %s/%s\n", runtime.GOOS, runtime.GOARCH)
@@ -551,7 +551,7 @@ func main() {
 	if cfg.user != "" && cfg.pass == "" {
 		log.Printf("警告：配置了 QBIT_USER 但 QBIT_PASS 为空，登录会失败")
 	}
-	log.Printf("qbit-audit %s（commit %s）启动：listen=%s qbit=%s token=%v qbit-auth=%s pathmap=%v",
+	log.Printf("qbitfm %s（commit %s）启动：listen=%s qbit=%s token=%v qbit-auth=%s pathmap=%v",
 		version, commit, addr, qbitURL, token != "", map[bool]string{true: "账号密码", false: "IP 白名单"}[cfg.user != ""], cfg.pathMap)
 	if err := http.ListenAndServe(addr, nil); err != nil {
 		log.Fatal(err)

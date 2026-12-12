@@ -24,12 +24,12 @@ jobs:
         run: go vet ./...
 
       - name: build
-        run: CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=ci" -o qbit-audit .
+        run: CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=ci" -o qbitfm .
 
       - name: 版本自检（-version）
         run: |
-          ./qbit-audit -version | tee /tmp/version.txt
-          grep -q 'qbit-audit ci' /tmp/version.txt
+          ./qbitfm -version | tee /tmp/version.txt
+          grep -q 'qbitfm ci' /tmp/version.txt
 
       - name: 冒烟（mock + 二进制打 /api/audit）
         run: |
@@ -49,8 +49,8 @@ jobs:
           touch "/tmp/qbit-fixture/vol2/1000/qbit/电视剧/缺一集.2025.S01/e1.mkv"
           touch "/tmp/qbit-fixture/vol2/1000/qbit/电视剧/正常剧.E01/x.mp4"
 
-          ./qbit-audit -addr 127.0.0.1:28080 -qbit http://127.0.0.1:18999 -token ci \
-            -pathmap /vol2/1000/qbit=/tmp/qbit-fixture/vol2/1000/qbit > /tmp/qbit-audit.log 2>&1 &
+          ./qbitfm -addr 127.0.0.1:28080 -qbit http://127.0.0.1:18999 -token ci \
+            -pathmap /vol2/1000/qbit=/tmp/qbit-fixture/vol2/1000/qbit > /tmp/qbitfm.log 2>&1 &
           APP_PID=$!
           trap 'kill $APP_PID $MOCK_PID 2>/dev/null || true' EXIT
 
@@ -80,7 +80,7 @@ jobs:
           PY
 
           echo '--- 服务日志 ---'
-          cat /tmp/qbit-audit.log
+          cat /tmp/qbitfm.log
 
       - name: docker build
-        run: docker build -t qbit-audit:ci .
+        run: docker build -t qbitfm:ci .

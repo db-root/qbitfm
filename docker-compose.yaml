@@ -1,12 +1,12 @@
-# qbit-audit 示例编排
+# qbitfm 示例编排
 # 1) 修改 volumes 为你的 qBittorrent 保存路径（必须与 qbit 里一致）
 # 2) 在 .env 里设置 TOKEN（或直接写 environment）
 # 3) docker compose up -d  →  http://<host>:18099/?token=<TOKEN>
 
 services:
-  qbit-audit:
-    image: qbit-audit:0.1.0
-    container_name: qbit-audit
+  qbitfm:
+    image: qbitfm:0.3.0
+    container_name: qbitfm
     restart: unless-stopped
 
     # qBittorrent WebUI 通常只监听本机/白名单网段，host 网络最省事

@@ -12,7 +12,7 @@
 目录约定（与飞牛其他项目一致）：
 
 ```
-/vol1/1000/docker-compose-file/qbit-audit/
+/vol1/1000/docker-compose-file/qbitfm/
 ├── docker-compose.yaml
 ├── .env                 # 放 TOKEN，权限 600
 ├── main.go / ui.html    # 源码（如需在本机构建）
@@ -23,9 +23,9 @@
 
 ```yaml
 services:
-  qbit-audit:
-    image: qbit-audit:0.1.0
-    container_name: qbit-audit
+  qbitfm:
+    image: qbitfm:0.3.0
+    container_name: qbitfm
     restart: unless-stopped
     network_mode: host            # 直接访问 127.0.0.1:10001 的 qbit WebUI
     environment:
@@ -47,7 +47,7 @@ services:
 启动：
 
 ```bash
-cd /vol1/1000/docker-compose-file/qbit-audit
+cd /vol1/1000/docker-compose-file/qbitfm
 docker compose up -d
 curl -s http://127.0.0.1:18099/healthz        # ok
 ```
@@ -57,17 +57,17 @@ curl -s http://127.0.0.1:18099/healthz        # ok
 ## 方案 B：systemd 常驻（无 Docker）
 
 ```ini
-# /etc/systemd/system/qbit-audit.service
+# /etc/systemd/system/qbitfm.service
 [Unit]
-Description=qbit-audit (qBittorrent file consistency audit)
+Description=qbitfm (qBittorrent file consistency audit)
 After=network-online.target
 
 [Service]
 Type=simple
 Environment=LISTEN_ADDR=127.0.0.1:18099
 Environment=QBIT_URL=http://127.0.0.1:10001
-EnvironmentFile=-/etc/qbit-audit.env
-ExecStart=/usr/local/bin/qbit-audit
+EnvironmentFile=-/etc/qbitfm.env
+ExecStart=/usr/local/bin/qbitfm
 Restart=always
 RestartSec=3
 User=root
@@ -77,9 +77,9 @@ WantedBy=multi-user.target
 ```
 
 ```bash
-install -m 755 qbit-audit /usr/local/bin/qbit-audit
-echo 'TOKEN=换成随机串' > /etc/qbit-audit.env && chmod 600 /etc/qbit-audit.env
-systemctl daemon-reload && systemctl enable --now qbit-audit
+install -m 755 qbitfm /usr/local/bin/qbitfm
+echo 'TOKEN=换成随机串' > /etc/qbitfm.env && chmod 600 /etc/qbitfm.env
+systemctl daemon-reload && systemctl enable --now qbitfm
 ```
 
 > `User=root` 是需要的：某些下载目录的权限较严（例如 `drwx---r-x admin Users`），非 root 的 `stat` 会被拒。
@@ -106,7 +106,7 @@ systemctl daemon-reload && systemctl enable --now qbit-audit
 ```bash
 # .env
 TOKEN=换成你自己的随机串
-QBIT_USER=qbit-audit
+QBIT_USER=qbitfm
 QBIT_PASS=换成 qbit 里给本工具建的密码
 ```
 
@@ -118,9 +118,9 @@ chmod 600 .env      # 别让密码对同机其他用户可读
 
 ```yaml
 services:
-  qbit-audit:
-    image: qbit-audit:0.3.0
-    container_name: qbit-audit
+  qbitfm:
+    image: qbitfm:0.3.0
+    container_name: qbitfm
     restart: unless-stopped
     network_mode: host
     environment:
@@ -151,7 +151,7 @@ services:
 ## 反代为 HTTPS / 域名访问
 
 ```nginx
-location /qbit-audit/ {
+location /qbitfm/ {
     proxy_pass http://127.0.0.1:18099/;
     proxy_set_header Host $host;
     proxy_set_header X-Real-IP $remote_addr;
@@ -167,7 +167,7 @@ location /qbit-audit/ {
 ```bash
 # 1) 拉新代码 / 新二进制
 # 2) 重新构建镜像
-docker build -f Dockerfile.runtime -t qbit-audit:0.1.1 .
+docker build -f Dockerfile.runtime -t qbitfm:0.3.0 .
 # 3) 改 compose 里的 tag 后滚动更新
 docker compose up -d
 ```

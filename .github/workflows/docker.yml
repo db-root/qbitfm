@@ -1,6 +1,6 @@
 name: docker
 
-# 打 tag 时构建多架构镜像并推到 ghcr.io/<owner>/qbit-audit
+# 打 tag 时构建多架构镜像并推到 ghcr.io/<owner>/qbitfm
 # 也可在 Actions 页面手动触发（workflow_dispatch），此时只会打 sha tag
 on:
   push:
@@ -14,7 +14,7 @@ permissions:
 
 env:
   REGISTRY: ghcr.io
-  # 镜像名跟随仓库：github.com/<owner>/qbit-audit -> ghcr.io/<owner>/qbit-audit
+  # 镜像名跟随仓库：github.com/<owner>/qbitfm -> ghcr.io/<owner>/qbitfm
   IMAGE_NAME: ${{ github.repository }}
 
 jobs:

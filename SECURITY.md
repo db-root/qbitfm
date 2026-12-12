@@ -17,13 +17,13 @@
 推荐方式（按优先级）：
 
 1. **GitHub 私密漏洞报告**：仓库的 `Security` 标签页 → `Report a vulnerability`
-   （即 `https://github.com/<owner>/qbit-audit/security/advisories/new`，把 `<owner>` 换成实际仓库所有者）。
+   （即 `https://github.com/<owner>/qbitfm/security/advisories/new`，把 `<owner>` 换成实际仓库所有者）。
    这条通道只有维护者可见，能直接协同修复与披露时间。
-2. 若无法使用上述通道，请通过维护者公开资料里的私有联系方式联系，并在标题注明 `[qbit-audit security]`。
+2. 若无法使用上述通道，请通过维护者公开资料里的私有联系方式联系，并在标题注明 `[qbitfm security]`。
 
 上报时请尽量包含：
 
-- 受影响版本（`qbit-audit -version` 输出）与部署方式（Docker / 二进制 / systemd）
+- 受影响版本（`qbitfm -version` 输出）与部署方式（Docker / 二进制 / systemd）
 - 复现步骤或最小 PoC（curl 命令即可）
 - 影响评估：例如「无需 token 即可调用删除接口」「token 出现在日志中」
 - 你希望的披露时间（默认 90 天，可协商）

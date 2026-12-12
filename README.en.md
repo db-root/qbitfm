@@ -1,4 +1,4 @@
-# qbit-audit · qBittorrent file-consistency auditor
+# qbitfm · qBittorrent file-consistency auditor
 
 > Find torrents whose files are already gone from disk but which still sit in qBittorrent as "100% seeding" zombies — and clean them up before they quietly re-download tens of gigabytes.
 
@@ -7,7 +7,7 @@
 
 qBittorrent does not scan the disk on its own, and apps such as media servers or photo libraries delete files without telling it. The result is a familiar failure mode: the file is long gone, the torrent still reports **100% seeding** — until one day a recheck or a resumed download pulls several gigabytes (or several hundred) back onto your disk.
 
-**qbit-audit** reads each torrent's file list through the qBittorrent WebUI API, `stat`s every real file, classifies the result as **OK / partially missing / fully missing (zombie)**, and lets you delete zombie torrents from a single web page.
+**qbitfm** reads each torrent's file list through the qBittorrent WebUI API, `stat`s every real file, classifies the result as **OK / partially missing / fully missing (zombie)**, and lets you delete zombie torrents from a single web page.
 
 ![Overview](docs/images/overview.png)
 
@@ -19,7 +19,7 @@ qBittorrent does not scan the disk on its own, and apps such as media servers or
 - Manual checking means opening the torrent, reading the save path, and `ls`-ing directories one by one — unworkable past a few dozen torrents.
 - Blindly rechecking/resuming to "see" what is missing costs disk I/O and bandwidth, and on private trackers counts as download traffic.
 
-qbit-audit answers one question quickly and safely: **which torrents no longer have their files on disk?**
+qbitfm answers one question quickly and safely: **which torrents no longer have their files on disk?**
 
 ## Features
 
@@ -81,9 +81,9 @@ Design details (concurrency, caching, classification rules, failure modes, secur
 
 ```yaml
 services:
-  qbit-audit:
-    image: ghcr.io/<owner>/qbit-audit:latest
-    container_name: qbit-audit
+  qbitfm:
+    image: ghcr.io/<owner>/qbitfm:latest
+    container_name: qbitfm
     restart: unless-stopped
     network_mode: host          # reach the host's qBittorrent WebUI directly
     environment:
@@ -111,17 +111,17 @@ If the in-container path differs from what qBittorrent reports (e.g. you mount a
 
 ```bash
 make build        # requires Go 1.22+
-./qbit-audit \
+./qbitfm \
   -addr 0.0.0.0:18099 \
   -qbit http://127.0.0.1:10001 \
   -token "$(openssl rand -hex 16)"
 ```
 
-Or grab a prebuilt archive from the Releases page (`qbit-audit_<version>_<os>_<arch>.tar.gz`, Windows `.zip`) and verify it against `checksums.txt`.
+Or grab a prebuilt archive from the Releases page (`qbitfm_<version>_<os>_<arch>.tar.gz`, Windows `.zip`) and verify it against `checksums.txt`.
 
 ```bash
-./qbit-audit -version
-qbit-audit 0.3.0
+./qbitfm -version
+qbitfm 0.3.0
   commit:   1a2b3c4
   go:       go1.24.x
   platform: linux/amd64

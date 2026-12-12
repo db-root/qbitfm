@@ -9,7 +9,7 @@
 - 可选：Docker（构建镜像 / 验证部署）
 
 ```bash
-git clone <repo> qbit-audit && cd qbit-audit
+git clone <repo> qbitfm && cd qbitfm
 go build ./...          # 首次构建即完成，无外部依赖
 ```
 
@@ -46,15 +46,15 @@ mock 自带的辅助接口：
 ```bash
 gofmt -l .                 # 必须无输出（有输出就 gofmt -w）
 go vet ./...
-CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=dev" -o qbit-audit .
-./qbit-audit -version      # 能打印版本
+CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=dev" -o qbitfm .
+./qbitfm -version      # 能打印版本
 ```
 
 再做一次冒烟（起 mock，打 `/api/audit`，确认 200 且分类正确）：
 
 ```bash
 python3 mock/qbit_mock.py &
-./qbit-audit -addr 127.0.0.1:28080 -qbit http://127.0.0.1:18999 -token dev \
+./qbitfm -addr 127.0.0.1:28080 -qbit http://127.0.0.1:18999 -token dev \
   -pathmap /vol2/1000/qbit=/tmp/qbit-mock/vol2/1000/qbit &
 curl -s "http://127.0.0.1:28080/api/audit?token=dev" | jq '{total,ok,partial,zombie}'
 ```
@@ -91,7 +91,7 @@ refactor: 抽出 path 解析
 git tag -a v0.3.0 -m "v0.3.0" && git push origin v0.3.0
 # 2) GitHub Actions 自动：
 #    - release.yml：多平台二进制（linux/darwin/windows）+ tar.gz/zip + checksums.txt + Release
-#    - docker.yml：ghcr.io/<owner>/qbit-audit 多架构镜像（1.2.3 / 1.2 / latest）
+#    - docker.yml：ghcr.io/<owner>/qbitfm 多架构镜像（1.2.3 / 1.2 / latest）
 ```
 
 本地预演发布产物：`make release`（输出到 `dist/`，含 `checksums.txt`）。

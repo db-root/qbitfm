@@ -50,7 +50,7 @@ jobs:
           set -eu
           ext=""
           if [ "$GOOS" = "windows" ]; then ext=".exe"; fi
-          base="qbit-audit_${VERSION}_${GOOS}_${GOARCH}"
+          base="qbitfm_${VERSION}_${GOOS}_${GOARCH}"
           go build -trimpath -ldflags "-s -w -X main.version=${VERSION} -X main.commit=${COMMIT:0:7}" -o "${base}${ext}" .
           {
             echo "BASE=${base}"

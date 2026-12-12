@@ -9,14 +9,14 @@ COPY go.mod ./
 RUN go mod download
 
 COPY main.go ui.html ./
-RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/qbit-audit .
+RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/qbitfm .
 
 # ---------- 运行阶段 ----------
 FROM alpine:3.20
 RUN apk add --no-cache ca-certificates tzdata wget
 
 WORKDIR /app
-COPY --from=builder /out/qbit-audit /app/qbit-audit
+COPY --from=builder /out/qbitfm /app/qbitfm
 
 ENV LISTEN_ADDR=0.0.0.0:18099 \
     QBIT_URL=http://127.0.0.1:10001 \
@@ -29,4 +29,4 @@ EXPOSE 18099
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s \
   CMD wget -qO- http://127.0.0.1:18099/healthz || exit 1
 
-ENTRYPOINT ["/app/qbit-audit"]
+ENTRYPOINT ["/app/qbitfm"]

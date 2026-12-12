@@ -1,4 +1,4 @@
-BINARY := qbit-audit
+BINARY := qbitfm
 
 # 版本号来源优先级：make VERSION=x.y.z > git describe > 兜底常量
 # git describe 形如 v0.3.0 / v0.3.0-3-gabc1234 / v0.3.0-dirty，统一去掉前缀 v
@@ -18,7 +18,7 @@ PLATFORMS := linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64
 build:
 	CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)" -o $(BINARY) .
 
-# 本机可复现的多平台产物：dist/qbit-audit_<version>_<os>_<arch> + checksums.txt
+# 本机可复现的多平台产物：dist/qbitfm_<version>_<os>_<arch> + checksums.txt
 release:
 	rm -rf dist
 	mkdir -p dist
@@ -50,10 +50,10 @@ version:
 	@echo $(VERSION)
 
 docker:
-	docker build --build-arg VERSION=$(VERSION) -t qbit-audit:$(VERSION) .
+	docker build --build-arg VERSION=$(VERSION) -t qbitfm:$(VERSION) .
 
 docker-runtime: build
-	docker build -f Dockerfile.runtime -t qbit-audit:$(VERSION) .
+	docker build -f Dockerfile.runtime -t qbitfm:$(VERSION) .
 
 mock:
 	python3 mock/qbit_mock.py

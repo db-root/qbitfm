@@ -17,7 +17,7 @@ labels: bug
 
 ## 环境
 
-- qbit-audit 版本（`./qbit-audit -version` 输出）：
+- qbitfm 版本（`./qbitfm -version` 输出）：
 - 部署方式：Docker / 二进制 / systemd / 其他
 - qBittorrent 版本：
 - 系统与架构（如 Linux amd64 / fnOS / Synology）：
