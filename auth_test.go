@@ -643,8 +643,8 @@ func TestTokenPrintCommand(t *testing.T) {
 	}
 }
 
-// 把 qBittorrent 密码粘成新令牌必须被拒绝：否则密码会落进 token 文件、甚至进 URL。
-func TestTokenRotateRejectsQbitPassword(t *testing.T) {
+// 令牌与 qBittorrent 密码相同：允许使用（用户可能就是想要同一个），但要给提示。
+func TestTokenRotateWarnsQbitPassword(t *testing.T) {
 	cfgPath := testEnv(t, "old-token")
 	setConn("http://127.0.0.1:10001", "admin", "qb-secret-pass", "file")
 	defer setConn("", "", "", "env")
@@ -658,11 +658,21 @@ func TestTokenRotateRejectsQbitPassword(t *testing.T) {
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Token", "old-token")
 	w := doReq(mux, req)
-	if w.Code != http.StatusBadRequest {
-		t.Fatalf("与 qbit 密码相同的令牌应 400，得到 %d：%s", w.Code, w.Body.String())
+	if w.Code != http.StatusOK {
+		t.Fatalf("同密码令牌应允许，得到 %d：%s", w.Code, w.Body.String())
+	}
+	var resp struct {
+		OK      bool   `json:"ok"`
+		Warning string `json:"warning"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if !resp.OK || !strings.Contains(resp.Warning, "qBittorrent 密码") {
+		t.Fatalf("应成功并给出「与 qbit 密码相同」的提示，得到 %+v", resp)
 	}
 	b, _ := os.ReadFile(tokenFilePath(cfgPath))
-	if strings.TrimSpace(string(b)) != "old-token" {
-		t.Fatalf("被拒绝时不得写盘，文件为 %q", string(b))
+	if strings.TrimSpace(string(b)) != "qb-secret-pass" {
+		t.Fatalf("令牌应已写入，文件为 %q", string(b))
 	}
 }

@@ -1836,14 +1836,14 @@ func handleTokenRotateAPI(w http.ResponseWriter, r *http.Request) {
 		}
 		nextTok = t
 	}
-	// 护栏：把别处的密钥（qBittorrent 密码）粘成访问令牌是很常见的失误，
-	// 一旦写盘，qbit 密码就会变成 token 文件内容、甚至出现在 URL 里。
+	// 提醒（不拦）：令牌和 qBittorrent 密码相同是有意的也允许，但要知道风险——
+	// 令牌会进 URL/日志/书签，等于把 qbit 密码也带出去了。
+	warn := tokenStrength(nextTok)
 	if _, _, qPass, _ := connNow(); qPass != "" && constantTimeEqual(nextTok, qPass) {
-		writeJSON(w, http.StatusBadRequest, map[string]any{
-			"error": "新令牌不能与 qBittorrent 密码相同（很可能是粘贴错了）",
-			"code":  "same_as_qbit_pass",
-		})
-		return
+		if warn != "" {
+			warn += "；"
+		}
+		warn += "新令牌与 qBittorrent 密码相同：令牌会出现在 URL/书签里，等于把 qbit 密码也一起带出去"
 	}
 	path, err := writeTokenFile(cfg.configFile, nextTok)
 	if err != nil {
@@ -1867,8 +1867,8 @@ func handleTokenRotateAPI(w http.ResponseWriter, r *http.Request) {
 		"tokenSource":    "file",
 		"tokenPath":      path,
 		"graceSeconds":   int(rotateGraceOf().Seconds()),
-		// 强度只是提示：短令牌/纯数字/常见弱值都能用，不会被拦。
-		"warning": tokenStrength(nextTok),
+		// 强度/同密码只是提示：任何合法令牌都能用，不会被拦。
+		"warning": warn,
 	})
 }
 
