@@ -1,10 +1,10 @@
 #!/bin/sh
 # qbitfm · 启动
 #
-# 只传 -addr 与 -config 两个参数：
-#   - 不传 -token、不设 TOKEN -> UI 的「轮换访问令牌」保持可用（环境变量优先级最高）
-#   - 不传 -qbit / -qbit-user / -qbit-pass -> 连接信息一律以 etc/qbitfm.json 为准，
-#     界面改完立即生效且升级保留；缺字段时由程序自己的默认值兜底
+# 只传一个参数：-config。
+#   - 不设任何环境变量：qbitfm 不读环境变量，listen/qbit 连接/pathMap/TTL 全在 etc/qbitfm.json
+#   - 不传 -token：令牌只来自 etc/token（程序自动生成/复用），UI 的「轮换访问令牌」始终可用
+#   - 界面改完立即生效且升级保留；缺字段时由程序自己的默认值兜底
 set -u
 _DIR=$(cd -- "$(dirname -- "$0")" && pwd)
 . "$_DIR/common.sh" "$_DIR/start"
@@ -15,6 +15,9 @@ if _pid=$(read_pid); then
 	echo "qbitfm 已在运行（pid=$_pid，端口 $SERVICE_PORT）"
 	exit 0
 fi
+
+LISTEN=$(read_listen 2>/dev/null) || true
+[ -n "${LISTEN:-}" ] || LISTEN="127.0.0.1:18080（配置文件未写 listen 时的默认值）"
 
 BIN=$(binary_path)
 if [ ! -x "$BIN" ]; then
@@ -40,9 +43,11 @@ if [ -n "$RUNAS" ] && [ "$(id -u)" = "0" ]; then
 	fi
 fi
 
+# 启动前把「本机演练」用的脚本级变量从子进程环境里摘掉：
+# qbitfm 本身不读环境变量，这里只是保证服务进程的环境干净（ps / proc 里看不到任何配置类变量）。
 # shellcheck disable=SC2086
-nohup $RUNNER "$BIN" -addr "$BIND_ADDR:$SERVICE_PORT" -config "$CONFIG_FILE" \
-	>>"$LOG_FILE" 2>&1 &
+nohup env -u QBITFM_APP_ROOT -u QBITFM_PERSIST_BASE -u QBITFM_RUNAS -u QBITFM_PURGE \
+	$RUNNER "$BIN" -config "$CONFIG_FILE" >>"$LOG_FILE" 2>&1 &
 _pid=$!
 printf '%s\n' "$_pid" >"$PID_FILE"
 
@@ -55,7 +60,7 @@ while [ "$_i" -lt 15 ]; do
 		exit 1
 	fi
 	if http_ok; then
-		echo "qbitfm 已启动（pid=$_pid，监听 $BIND_ADDR:$SERVICE_PORT）"
+		echo "qbitfm 已启动（pid=$_pid，监听 $LISTEN）"
 		echo "  配置文件：$CONFIG_FILE"
 		echo "  日志：$LOG_FILE"
 		if [ -f "$TOKEN_FILE" ]; then

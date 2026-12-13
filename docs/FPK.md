@@ -64,20 +64,23 @@ FPK_PLATFORM=aarch64 FPK_ARCH=arm64 packaging/fnnas/build.sh
 
 ## 4. 运行方式（原生进程，不起容器）
 
-`cmd/start` 只传两个参数：
+`cmd/start` 只传一个参数：
 
 ```sh
-qbitfm -addr 0.0.0.0:18099 -config /var/apps/qbitfm/etc/qbitfm.json
+qbitfm -config /var/apps/qbitfm/etc/qbitfm.json
 ```
 
-故意**不传**的东西：
+故意**不传**的东西（本版起 qbitfm 不读任何环境变量，脚本也不设）：
 
-- `-token` / `TOKEN` 环境变量：环境变量优先级最高，一旦设了，界面里的「轮换访问令牌」会变成只读，
-  用户永远无法自救。令牌来源必须是**文件**（`etc/token`），UI 才能轮换。
-- `-qbit` / `-qbit-user` / `-qbit-pass`：连接信息一律以 `etc/qbitfm.json` 为准，
+- `-token` / `TOKEN`：令牌只有一个来源 —— `etc/token`（配置文件同目录）。界面里的「轮换访问令牌」
+  因此始终可用（`file` 来源），用户随时能自救。
+- `-addr`：监听地址写在配置文件的 `listen` 里（安装时种入 `0.0.0.0:18099`）。
+  脚本探活端口也从这个文件读（`read_listen`），不靠环境变量。
+- `-qbit` / `-qbit-user` / `-qbit-pass`（早已移除）：连接信息一律以 `etc/qbitfm.json` 为准，
   这样界面改完立即生效、升级保留，也不会把密码摆进进程命令行（`ps` 可见）。
 
 端口固定 `18099`（`manifest` 的 `service_port` / `checkport` 同值），`/healthz` 无鉴权，供探活。
+`QBITFM_APP_ROOT` / `QBITFM_PERSIST_BASE` 只在「本机演练」时改脚本的目录布局，**不会传给服务进程**。
 
 **只读数据**：qbitFM 只读 qBittorrent 的保存目录来判定种子健康度，`shares/shares.json` 声明 `mode: ro`。
 原生进程按安装用户运行；如需最小权限，可用 `QBITFM_RUNAS=<用户>`（要求系统有 `setpriv`）降权。
@@ -107,14 +110,17 @@ cmd/uninstall --purge  # 用户明确选择「删除数据」时才清理
 
 `wizard/install.json` 描述四个字段，安装器把表单值以环境变量传给 `wizard/apply.sh`：
 
-| 字段 | 环境变量 | 说明 |
+| 字段 | 安装器传入的变量 | 说明 |
 | --- | --- | --- |
-| qBittorrent WebUI 地址 | `QBITFM_QBIT_URL` | 默认 `http://127.0.0.1:10001` |
-| 用户名（可选） | `QBITFM_QBIT_USER` | 留空 = 按 IP 白名单免登录 |
-| 密码（可选） | `QBITFM_QBIT_PASS` | 写进配置（0600），界面不回显 |
+| qBittorrent WebUI 地址 | `QBITFM_QBIT_URL` | 写进配置文件的 `qbitUrl`，默认 `http://127.0.0.1:10001` |
+| 用户名（可选） | `QBITFM_QBIT_USER` | 写进 `qbitUser`；留空 = 按 IP 白名单免登录 |
+| 密码（可选） | `QBITFM_QBIT_PASS` | 写进 `qbitPass`（文件 0600），界面不回显 |
 | 访问令牌 | `QBITFM_TOKEN` | 留空 = 首启自动生成；填写则写进 `etc/token`（≥16 位，短于 16 位忽略） |
 
-写配置用「先写 `.tmp` 再 rename」，失败不落盘；JSON 字符串做转义（密码里有引号或反斜杠也不会坏）。
+> 这些 `QBITFM_*` 变量只在 `wizard/apply.sh` 里被读取，用来**写配置文件**；
+> 它们不会出现在 qbitfm 进程的环境里（进程只吃 `-config`）。
+> apply.sh 用 `sed` 就地替换 `qbitUrl` / `qbitUser` / `qbitPass` 三个字段，不会冲掉 `listen` / `pathMap` / TTL；
+> 字段缺失时只告警不猜写（避免把文件写坏）。
 
 ## 8. 本机验证（不碰真机）
 
@@ -149,10 +155,7 @@ services:
     user: "1000:1000"               # 非 root
     read_only: true                 # 根文件系统只读
     ports: ["18099:18099"]
-    environment:
-      CONFIG_FILE: /config/qbitfm.json
-      LISTEN_ADDR: 0.0.0.0:18099
-      # 不要设 TOKEN：设了界面轮换就是只读
+    # 没有 environment：配置只在挂载进去的 /config/qbitfm.json 里（listen 写 0.0.0.0:18099）
     volumes:
       - /vol1/@appconf/qbitfm:/config          # 配置 + 令牌（持久）
       - /vol2/1000/qbit:/vol2/1000/qbit:ro     # qbit 数据只读
@@ -169,7 +172,7 @@ services:
   `ctl_stop`（暂填 `true`）、`checksum`（算法未知，暂放载荷 sha256 汇总）的具体语义与取值；
 - `manifest` 是否允许注释行（本包**不写注释**，宁可把说明放文档）；
 - `wizard/install.json` 与 `shares/shares.json` 的字段命名（两者都是自描述的 JSON；
-  安装器若要求其它 schema，只需改这两个文件 + `wizard/apply.sh` 的环境变量名）；
+  安装器若要求其它 schema，只需改这两个文件 + `wizard/apply.sh` 读取的变量名）；
 - `ui/config` 的桌面入口描述字段（暂用 name/desc/icon/url）；
 - 安装器是否会传 `TRIM_APPDEST` / `TRIM_PKGUSER`：脚本对这两个变量**可选依赖**，
   没传就按 `/var/apps/qbitfm` 与脚本自身位置推导，所以不传也能跑；

@@ -18,9 +18,10 @@ RUN apk add --no-cache ca-certificates tzdata wget
 WORKDIR /app
 COPY --from=builder /out/qbitfm /app/qbitfm
 
-ENV LISTEN_ADDR=0.0.0.0:18099 \
-    QBIT_URL=http://127.0.0.1:10001 \
-    TZ=Asia/Shanghai
+# 注意：本镜像不设置任何环境变量 —— qbitfm 只读配置文件，不读环境变量。
+# 镜像不再内置默认配置：把 /config 挂成可写目录，首次启动会自动生成
+# /config/qbitfm.json（0600，含 listen/qbitUrl/qbitUser/qbitPass/pathMap）
+# 与 /config/token（0600）。监听地址写在配置文件的 listen 里。
 
 EXPOSE 18099
 
@@ -29,4 +30,4 @@ EXPOSE 18099
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s \
   CMD wget -qO- http://127.0.0.1:18099/healthz || exit 1
 
-ENTRYPOINT ["/app/qbitfm"]
+ENTRYPOINT ["/app/qbitfm", "-config", "/config/qbitfm.json"]

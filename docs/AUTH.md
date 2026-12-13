@@ -37,13 +37,13 @@
 | 令牌泄露后长期有效 | 界面可轮换令牌；旧令牌只保留 10 分钟宽限；轮换后旧会话签名密钥失效 |
 | 会话被盗用后长期有效 | 会话有 `Max-Age`（默认 7 天）；令牌轮换/更换即让**所有**旧会话立刻失效 |
 | 明文传输 | 纯内网 HTTP 不加 `Secure`（否则登录直接失效）；HTTPS 或反代 `X-Forwarded-Proto: https` 时自动加 `Secure` |
-| 通过界面「关闭鉴权」 | 不存在这个开关。令牌来源是环境变量时界面只读；文件来源只能轮换，不能停用 |
+| 通过界面「关闭鉴权」 | 不存在这个开关。令牌只能轮换，不能停用（令牌文件不可写时才只读，且会说明原因） |
 | 服务端存放会话 | 不落盘：Cookie 值为 `HMAC-SHA256(密钥, 过期时间)`，密钥由当前令牌派生 |
 
 ## 3. Cookie 与签名
 
 - 名称：`qbitfm_session`
-- 属性：`HttpOnly`、`SameSite=Strict`、`Path=/`、`Max-Age`（默认 604800 秒，`-session-ttl` / `SESSION_TTL` 可配）
+- 属性：`HttpOnly`、`SameSite=Strict`、`Path=/`、`Max-Age`（默认 604800 秒，配置文件的 `sessionTTL` 可配）
 - `Secure`：请求是 HTTPS（`r.TLS != nil`）或 `X-Forwarded-Proto: https` 时加
 - 值格式：`<过期时间戳>.<HMAC-SHA256 十六进制>`；密钥 = `HMAC-SHA256("qbitfm-session-key-v1", 当前令牌)`
 - 校验：签名常数时间比较 + 过期时间检查。**令牌一旦变化，所有旧会话立即失效**（这正是轮换能「踢掉别人」的原因），当前浏览器会在轮换响应里立刻换发新 Cookie。
@@ -62,7 +62,10 @@
 | POST | `/api/token/rotate` | 需要（写操作） | body `{"currentToken":"…","newToken":"…"}`（`newToken` 留空 = 自动生成 32 位）；成功 200 |
 | GET/POST | `/api/*`（audit/config…） | 需要 | `X-Token` / `Authorization: Bearer` / 会话 Cookie |
 
-`tokenSource` 取值：`env`（环境变量/启动参数）、`file`（令牌文件，可轮换）、`temp`（自动生成但未能落盘，不可轮换）、`none`（令牌生成失败，鉴权未启用）。
+`tokenSource` 取值只有三种：`file`（令牌文件，可轮换）、`temp`（自动生成但未能落盘，不可轮换）、`none`（令牌生成失败，鉴权未启用）。
+
+> 令牌只有一个来源：`<配置文件同目录>/token`。程序不读取任何环境变量，历史值 `env` 已被彻底删除
+> ——即使旧状态残留，也会被归一成 `none`，不会变成可写来源。接口同时返回 `configError`（配置文件解析问题）。
 
 ### 登录限速
 
@@ -89,24 +92,24 @@ X-Requested-With: qbitfm
 1. **re-auth**：必须输入当前令牌；错误 403（`code=reauth_failed`），并计入限速；
 2. **新令牌**：留空则自动生成 32 位十六进制；手填**不限长度与字符集**（可见 ASCII 即可，不能与当前相同）。短令牌/纯数字/常见弱值**可以正常使用**，轮换响应会带 `warning` 字段给出强度提示，界面把它显示为黄色提醒——只提示、不拦截；
 3. **原子写**：写到与配置文件同目录的 `token`（`0600`，`.tmp` + rename）；
-4. **宽限期**：旧令牌保留 10 分钟（`-rotate-grace` / `TOKEN_ROTATE_GRACE` 可调；内存实现，重启即失效），方便其它浏览器/书签过渡；
+4. **宽限期**：旧令牌保留 10 分钟（配置文件的 `rotateGrace` 可调；内存实现，重启即失效），方便其它浏览器/书签过渡；
 5. **不踢自己**：响应里立即为当前浏览器换发新会话 Cookie；
 6. **只显示一次**：新令牌仅在本次响应体中返回，前端弹窗展示 + 复制按钮 + 显式警告；之后只能靠令牌文件或 `-print-token` 取回；
 7. **失败如实报**：磁盘只读/权限不足返回 500 且文案写明「令牌未变更」，绝不假装成功。
 
-令牌来源是环境变量时，设置页显示「令牌由 TOKEN 环境变量提供，界面不可修改」，没有轮换按钮。
+令牌未能落盘（配置目录不可写）或鉴权未启用时，设置页没有轮换按钮，并显示具体原因（`rotateBlockedReason`）。
 
 ## 6. CLI
 
 ```bash
-# 打印当前令牌来源与值（仅文件来源打印值；env 来源只打印「来自环境变量」）
+# 打印当前令牌（读的就是配置文件同目录的 token 文件）
 qbitfm -print-token
 
-# 本机救急：生成新令牌并写入令牌文件（仅文件来源；env 来源会拒绝并提示改环境变量）
+# 本机救急：生成新令牌并写入令牌文件（需重启进程生效）
 qbitfm -rotate-token
 ```
 
-两者都需要与主进程相同的 `-config` / `CONFIG_FILE`（令牌文件与配置文件同目录）。
+两者都需要与主进程相同的 `-config`（令牌文件与配置文件同目录）。
 
 > `-rotate-token` 只改磁盘上的令牌文件；**正在运行的进程仍持有旧令牌**，需要重启服务后新令牌才生效。界面轮换则是热的（立即生效 + 旧令牌 10 分钟宽限）。
 
@@ -124,7 +127,7 @@ qbitfm -rotate-token
 
 ### 找回令牌（丢了令牌的救急顺序）
 
-1. 试 `-print-token`（**文件来源与 env 来源都会打印值**；容器里用 `docker exec qbitfm /qbitfm -print-token`，FPK 用 `/var/apps/qbitfm/cmd/token`）——能在服务器上执行它的人本来就能读到 `.env`，自助取回比把令牌塞进 URL 安全；
+1. 试 `-print-token`（打印令牌文件里的值；容器里用 `docker exec qbitfm /qbitfm -print-token`，FPK 用 `/var/apps/qbitfm/cmd/token`）——能在服务器上执行它的人本来就能读到令牌文件，自助取回比把令牌塞进 URL 安全；
 2. 看启动日志：`docker logs qbitfm` / `journalctl -u qbitfm` / FPK 的 `@appdata/logs/qbitfm.log`；
 3. 都不行就用 `-rotate-token` 生成新令牌并重启（旧会话/旧令牌全部作废）。
 

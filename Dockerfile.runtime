@@ -4,8 +4,7 @@ FROM scratch
 
 COPY qbitfm /qbitfm
 
-ENV LISTEN_ADDR=0.0.0.0:18099 \
-    QBIT_URL=http://127.0.0.1:10001
-
+# 没有 ENV：配置全部来自 /config/qbitfm.json（首次启动自动生成，0600）。
+# 监听地址写在配置文件的 listen 里（例如 "0.0.0.0:18099"）。
 EXPOSE 18099
-ENTRYPOINT ["/qbitfm"]
+ENTRYPOINT ["/qbitfm", "-config", "/config/qbitfm.json"]

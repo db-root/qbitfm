@@ -18,13 +18,18 @@ if [ ! -f "$CONFIG_FILE" ]; then
 	umask 077
 	cat >"$CONFIG_FILE" <<'JSON'
 {
+  "listen": "0.0.0.0:18099",
   "qbitUrl": "http://127.0.0.1:10001",
   "qbitUser": "",
-  "qbitPass": ""
+  "qbitPass": "",
+  "pathMap": {},
+  "sessionTTL": "168h",
+  "rotateGrace": "10m",
+  "timeoutSeconds": 30
 }
 JSON
 	chmod 600 "$CONFIG_FILE" 2>/dev/null || true
-	echo "已生成默认连接配置：$CONFIG_FILE"
+	echo "已生成默认配置（含 listen 0.0.0.0:18099）：$CONFIG_FILE"
 else
 	echo "保留已有连接配置（不覆盖）：$CONFIG_FILE"
 fi
@@ -40,3 +45,4 @@ echo "  配置/令牌（/vol1/@appconf/$APP_NAME，升级保留）：$ETC_DIR"
 echo "  日志/PID（/vol1/@appdata/$APP_NAME，升级保留）：$VAR_DIR"
 echo "  端口：$SERVICE_PORT"
 echo "首次启动后令牌打印在：$LOG_FILE（也可在界面里改；文件位置 $TOKEN_FILE）"
+echo "  所有配置（含 qbit 账号密码）都在：$CONFIG_FILE（0600，备份这个文件就够了）"

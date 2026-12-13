@@ -1,6 +1,7 @@
 # HTTP API 契约
 
-基础路径：`http://<host>:<port>`。除 `/` 与 `/healthz` 外都需要令牌（若配置了 `TOKEN`）。
+基础路径：`http://<host>:<port>`。除 `/` 与 `/healthz` 外都需要令牌（令牌来自令牌文件，首次启动自动生成）。
+服务不读取任何环境变量：配置全部来自配置文件，见下「[连接信息](#连接信息v040)」一节。
 
 ## 鉴权
 
@@ -192,17 +193,28 @@ curl -X POST 'http://127.0.0.1:18099/api/torrents/fill?token=xxx' \
 
 ## 连接信息（v0.4.0+）
 
-界面上的「设置」按钮就是这三个接口。配置优先级：**配置文件 > 环境变量**（`QBIT_URL` / `QBIT_USER` / `QBIT_PASS`）。
-`TOKEN`（本工具的访问令牌）**只认环境变量**，不进配置文件、也不提供修改接口——避免改错把自己锁在门外。
+界面上的「设置」按钮就是这三个接口。**配置只有一个来源：配置文件**（程序不读环境变量），
+这两个接口读写的都是同一个文件。
 
-配置文件默认路径 `/config/qbitfm.json`（`-config` / `CONFIG_FILE` 可改），格式：
+配置文件默认路径 `/config/qbitfm.json`（`-config` 可改），格式（全部字段可省略）：
 
 ```json
-{"qbitUrl":"http://127.0.0.1:10001","qbitUser":"admin","qbitPass":"********"}
+{
+  "listen": "0.0.0.0:18099",
+  "qbitUrl": "http://127.0.0.1:10001",
+  "qbitUser": "admin",
+  "qbitPass": "********",
+  "pathMap": {"/vol2/1000/qbit": "/data/qbit"},
+  "sessionTTL": "168h",
+  "rotateGrace": "10m",
+  "timeoutSeconds": 30
+}
 ```
 
 - 写入是**原子**的：先写 `<path>.tmp` 再 `rename`，权限固定 `0600`
+- 首次启动文件不存在时，程序会**主动创建**一份带默认值的配置文件（含 qbit 字段）
 - 密码只出现在磁盘文件与进程内存里：**任何响应、日志、错误信息都不回显密码**（只有 `hasPass` 布尔）
+- 访问令牌不在这个文件里：它是同目录的 `token` 文件，只能通过界面轮换或 `-rotate-token`
 
 ### GET /api/config
 
@@ -213,23 +225,61 @@ curl -X POST 'http://127.0.0.1:18099/api/torrents/fill?token=xxx' \
   "source": "file",
   "configPath": "/config/qbitfm.json",
   "canWrite": true,
+  "listen": "0.0.0.0:18099",
   "qbitUrl": "http://127.0.0.1:10001",
   "qbitUser": "admin",
   "hasPass": true,
+  "pathMap": {"/vol2/1000/qbit": "/data/qbit"},
+  "sessionTTL": "168h0m0s",
+  "rotateGrace": "10m0s",
+  "timeoutSeconds": 30,
   "authMode": "account",
   "tokenEnabled": true,
+  "configError": "",
   "readonlyReason": ""
 }
 ```
 
 | 字段 | 说明 |
 |---|---|
-| `source` | `file`（配置文件生效）或 `env`（环境变量生效） |
+| `source` | 恒为 `file`（配置文件）。环境变量来源已移除，这个字段只为兼容保留 |
 | `canWrite` | 配置目录是否真的可写（`read_only: true` 容器没挂 `/config` 时为 `false`） |
+| `listen` / `pathMap` / `sessionTTL` / `rotateGrace` / `timeoutSeconds` | 配置文件里对应字段的当前生效值 |
 | `hasPass` | 是否已设置密码（密码本身不返回） |
 | `authMode` | `account`（账号密码登录）或 `whitelist`（IP 白名单免登录） |
-| `tokenEnabled` | `TOKEN` 是否启用（只读展示，只能改环境变量） |
+| `tokenEnabled` | 是否启用了访问令牌（令牌来自令牌文件，不在这里改） |
+| `configError` | 配置文件解析问题的可读说明（空 = 正常） |
 | `readonlyReason` | `canWrite=false` 时的可读原因，如 `/config 目录不存在` |
+
+### GET /api/session
+
+会话与令牌状态（**不返回令牌值**）。去环境变量改造后新增 `configError` / `configPath`：
+
+```json
+{
+  "authed": true,
+  "via": "cookie",
+  "tokenEnabled": true,
+  "configError": "",
+  "configPath": "/config/qbitfm.json",
+  "tokenSource": "file",
+  "tokenSourceDesc": "令牌文件 /config/token",
+  "tokenPath": "/config/token",
+  "canRotate": true,
+  "rotateBlockedReason": "",
+  "tokenPrintCmd": "docker exec qbitfm /qbitfm -print-token",
+  "rotateGraceSeconds": 600,
+  "sessionSeconds": 604800,
+  "version": "dev",
+  "commit": "none"
+}
+```
+
+| 字段 | 说明 |
+|---|---|
+| `tokenSource` | 只有三种：`file`（令牌文件）/ `temp`（未能落盘）/ `none`（鉴权未启用）。历史值 `env` 已彻底移除，会归一成 `none` |
+| `configError` | 配置文件解析/读写问题的可读说明（空 = 正常）；坏 JSON、坏时长都从这里透出 |
+| `canRotate` | 只有 `file` 来源为 `true`；其余情况看 `rotateBlockedReason` |
 
 ### POST /api/config/test
 
@@ -268,15 +318,23 @@ curl -X POST 'http://127.0.0.1:18099/api/torrents/fill?token=xxx' \
 成功：
 
 ```json
-{"ok":1,"saved":true,"applied":true,
+{"ok":1,"saved":true,"applied":true,"restartRequired":false,"listen":"0.0.0.0:18099",
  "test":{"ok":true,"message":"连接成功","version":"v5.3.1","torrents":3,"authMode":"account"}}
 ```
+
+请求体除 `qbitUrl` / `qbitUser` / `qbitPass` / `clearPass` 外，还可以带
+`listen` / `pathMap`（对象或 `["/a=/b"]`）/ `sessionTTL` / `rotateGrace` / `timeoutSeconds`；
+**不带的字段沿用当前配置**。这些字段写进同一个配置文件：
+
+- `pathMap` / `sessionTTL` / `rotateGrace` / `timeoutSeconds` / qbit 连接 —— **立即生效**
+- `listen` —— 写进文件，但**需要重启进程**才生效；此时响应 `restartRequired=true`（程序不会自己重启）
 
 | 情况 | 状态码 | Body |
 |---|---|---|
 | 保存成功 | 200 | 见上（`test.ok=false` 时也照样保存成功，只是如实报告连不上） |
 | 配置目录不可写 | 409 | `{"error":"配置目录不可写：/config 目录不存在"}` |
 | 参数非法（URL） | 400 | `{"error":"地址必须以 http:// 或 https:// 开头"}` |
+| 参数非法（listen/时长/超时） | 400 | `{"error":"listen=\"0.0.0.0\" 不是合法的 host:port（例如 0.0.0.0:18099）"}` 等 |
 | 请求体不是 JSON | 400 | `{"error":"请求体不是合法 JSON"}` |
 | 写盘失败 | 500 | `{"error":"写入配置文件失败：..."}` |
 | 未鉴权 | 403 | `{"error":"token 无效"}` |

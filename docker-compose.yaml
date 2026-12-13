@@ -1,7 +1,15 @@
 # qbitfm 示例编排
-# 1) 修改 volumes 为你的 qBittorrent 保存路径（必须与 qbit 里一致）
-# 2) 不需要设 TOKEN：首次启动会把访问令牌生成到 /config/token（挂在 ./config，重建/升级不丢）
-# 3) docker compose up -d → 取令牌：docker exec qbitfm /qbitfm -print-token
+#
+# 配置只有一个来源：容器内的 /config/qbitfm.json（挂载到宿主机 ./config）。
+#   - 没有任何 environment 段：qbitfm 不读环境变量，改配置请改文件或用界面
+#   - 首次启动会自动生成 ./config/qbitfm.json（0600）与 ./config/token（0600）
+#   - 备份 = 备份 ./config 整个目录（qbit 地址/账号/密码都在里面）
+#
+# 1) 修改下面的 volumes：下载目录必须与 qBittorrent 报告的一致，只读即可
+# 2) docker compose up -d
+# 3) 编辑 ./config/qbitfm.json 填 qbitUrl / qbitUser / qbitPass（或用界面保存），然后
+#    docker compose restart qbitfm
+# 4) 取令牌：docker exec qbitfm /qbitfm -print-token
 #    首次访问 http://<host>:18099/?token=<令牌> 会 302 到不带令牌的地址
 
 services:
@@ -13,27 +21,11 @@ services:
     # qBittorrent WebUI 通常只监听本机/白名单网段，host 网络最省事
     network_mode: host
 
-    environment:
-      LISTEN_ADDR: 0.0.0.0:18099
-      # qBittorrent WebUI 有 IP 白名单（WebUI\AuthSubnetWhitelist），127.0.0.1 通常不放行。
-      # 填宿主的 Tailscale/内网 IP，或把容器源地址加进 qbit 白名单。示例用 Tailscale IP：
-      QBIT_URL: ${QBIT_URL:-http://100.80.0.2:10001}
-      # 访问令牌默认由程序自动生成到 CONFIG_FILE 同目录（这里就是 /config/token），
-      # 界面里可直接轮换。只有在必须固定令牌时才显式设置 TOKEN —— 一旦设置，
-      # 环境变量优先级最高，界面会变成只读（重启也不会回滚成你界面里填的值）。
-      # TOKEN: 固定令牌才打开这行
-      # 连接信息配置文件。文件存在时优先于上面的 QBIT_URL / QBIT_USER / QBIT_PASS，
-      # 也就是「界面里改的连接信息」说话。TOKEN 只认环境变量，不受这个文件影响。
-      CONFIG_FILE: /config/qbitfm.json
-      # 若容器内路径与 qbit 报告的不一致，用下面这行做前缀映射
-      # PATH_MAP: /vol2/1000/qbit=/data/qbit
-
     volumes:
       # 必须与 qBittorrent 的保存路径完全一致；只读即可
       - /vol2/1000/qbit:/vol2/1000/qbit:ro
-      # 想用界面改配置就必须挂这个目录（容器根文件系统是只读的）：
-      # 不挂 → 界面只读、只能测试，连接信息仍来自环境变量；
-      # 挂了 → 保存会写入 <项目目录>/config/qbitfm.json（权限 0600，密码在里面，注意备份策略）。
+      # 配置文件 + 令牌文件都在这（首次启动自动生成）。想用界面改配置就必须可写：
+      # 不挂 → 界面只读、只能测试连接，配置目录不可写时令牌只存在内存里（重启会变）。
       - ./config:/config
 
     read_only: true

@@ -34,8 +34,12 @@ release:
 	@echo "--- dist/checksums.txt ---"
 	@cat dist/checksums.txt
 
+# 配置只有一个来源：配置文件（不读环境变量）。
+# 首次运行会生成 $(CONFIG)（0600）与同目录 token（0600）。
+CONFIG ?= $(HOME)/.config/qbitfm/config.json
+
 run: build
-	./$(BINARY) -addr 127.0.0.1:18099 -qbit http://127.0.0.1:10001
+	./$(BINARY) -config $(CONFIG)
 
 test:
 	go test ./...

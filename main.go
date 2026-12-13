@@ -58,13 +58,16 @@ type config struct {
 	// 一旦填写，所有请求都会带上登录得到的 SID Cookie；遇到 401/403 自动重新登录一次。
 	user string
 	pass string
-	// configFile 是连接信息配置文件（-config / CONFIG_FILE）的路径；
-	// source 是当前生效的连接信息来源：file（配置文件）或 env（环境变量/启动参数）。
-	// 注意：TOKEN 只能来自环境变量，不进配置文件、也不允许在界面上改，避免把自己锁在门外。
+	// configFile 是配置文件（-config）的路径，也是唯一配置来源：
+	// 程序不读任何环境变量，所有字段都从这个文件来。
 	configFile string
-	source     string
-	// tokenSource 是访问令牌的来源说明（env / file:<path> / generated:<path> /
-	// generated-temp / none），tokenPath 是令牌文件的绝对路径（env 来源为空）。
+	// source 保留给界面回显，取值恒为 file（配置文件）——
+	// 环境变量来源已彻底移除，这里不再有第二种取值。
+	source string
+	// configError 是配置解析时遇到的问题（空 = 一切正常），/api/session 会返回给界面。
+	configError string
+	// tokenSource 是访问令牌的来源说明（file:<path> / generated:<path> /
+	// generated-temp / none），tokenPath 是令牌文件的绝对路径（temp/none 为空）。
 	// 二者由 tokenMu 保护：界面上的令牌轮换会在运行中改写它们。
 	tokenSource string
 	tokenPath   string
@@ -176,9 +179,10 @@ var (
 )
 
 // newQbitClient 带 Cookie Jar：qBittorrent 用账号密码登录后，SID 存在 Cookie 里。
+// 超时取配置文件的 timeoutSeconds（改配置后保存会重建 client，新值立即生效）。
 func newQbitClient() *http.Client {
 	jar, _ := cookiejar.New(nil)
-	return &http.Client{Jar: jar}
+	return &http.Client{Jar: jar, Timeout: qbitTimeout()}
 }
 
 var (
@@ -203,8 +207,10 @@ func resetQbitSession() {
 	loginMu.Unlock()
 }
 
-// connMu 保护「可热更新」的连接信息（qbit 地址 / 用户名 / 密码 / 来源）。
-// TOKEN 与 pathMap 只在启动时设定，不参与热更新。
+// connMu 保护「可热更新」的配置：qbit 地址 / 用户名 / 密码 / 来源，
+// 以及 pathMap / sessionTTL / rotateGrace / timeout / listen。
+// 界面保存配置会在运行中改写它们，而每个请求都会并发读取。
+// TOKEN 不在这里（由 tokenMu 保护）。
 var connMu sync.RWMutex
 
 // connNow 取当前生效的连接信息快照。
@@ -219,6 +225,69 @@ func setConn(qbitURL, user, pass, source string) {
 	connMu.Lock()
 	cfg.qbit, cfg.user, cfg.pass, cfg.source = qbitURL, user, pass, source
 	connMu.Unlock()
+}
+
+// liveConfig 是运行中配置的一次性只读快照（界面回显用，避免逐字段加锁）。
+type liveConfig struct {
+	addr        string
+	qbit        string
+	user        string
+	pass        string
+	source      string
+	pathMap     map[string]string
+	sessionTTL  time.Duration
+	rotateGrace time.Duration
+	timeout     time.Duration
+	configFile  string
+	configError string
+}
+
+// liveNow 取运行中配置的快照（pathMap 是副本，调用方随便用）。
+func liveNow() liveConfig {
+	connMu.RLock()
+	defer connMu.RUnlock()
+	pm := make(map[string]string, len(cfg.pathMap))
+	for k, v := range cfg.pathMap {
+		pm[k] = v
+	}
+	return liveConfig{
+		addr:        cfg.addr,
+		qbit:        cfg.qbit,
+		user:        cfg.user,
+		pass:        cfg.pass,
+		source:      cfg.source,
+		pathMap:     pm,
+		sessionTTL:  cfg.sessionTTL,
+		rotateGrace: cfg.rotateGrace,
+		timeout:     cfg.timeout,
+		configFile:  cfg.configFile,
+		configError: cfg.configError,
+	}
+}
+
+// applyLive 把配置文档里「能热更新」的字段写进运行配置（保存成功后调用）。
+// listen 只有下次启动才生效——这里改的是内存里的值，正在跑的监听器不动。
+func applyLive(doc configDoc) {
+	connMu.Lock()
+	defer connMu.Unlock()
+	fresh, _ := configFromDoc(doc)
+	cfg.addr = fresh.addr
+	cfg.qbit, cfg.user, cfg.pass = fresh.qbit, fresh.user, fresh.pass
+	cfg.source = "file"
+	cfg.pathMap = fresh.pathMap
+	cfg.sessionTTL = fresh.sessionTTL
+	cfg.rotateGrace = fresh.rotateGrace
+	cfg.timeout = fresh.timeout
+}
+
+// qbitTimeout 是访问 qBittorrent 的单请求超时（来自配置文件的 timeoutSeconds）。
+func qbitTimeout() time.Duration {
+	connMu.RLock()
+	defer connMu.RUnlock()
+	if cfg.timeout > 0 {
+		return cfg.timeout
+	}
+	return defaultTimeoutSeconds * time.Second
 }
 
 var (
@@ -353,7 +422,10 @@ func qbitPost(ctx context.Context, path string, form url.Values) error {
 }
 
 // resolvePath 把 NAS 上的路径映射成本机路径（本地开发用），未配置则原样返回。
+// pathMap 可以在界面上热更新，所以这里持读锁遍历。
 func resolvePath(p string) string {
+	connMu.RLock()
+	defer connMu.RUnlock()
 	for from, to := range cfg.pathMap {
 		if strings.HasPrefix(p, from) {
 			return to + strings.TrimPrefix(p, from)
@@ -483,7 +555,7 @@ const (
 )
 
 // currentToken / currentTokenSource / currentTokenPath 是带锁的读取入口。
-// 显式来源（环境变量/启动参数）不落盘，tokenPath 为空。
+// 令牌只来自令牌文件；临时令牌（未能落盘）与「生成失败」的 tokenPath 为空。
 func currentToken() string {
 	tokenMu.RLock()
 	defer tokenMu.RUnlock()
@@ -511,12 +583,13 @@ func setTokenState(token, source, path string) {
 	cfg.tokenPath = path
 }
 
-// tokenSourceKind 把来源说明归一成四类：env / file / temp / none。
+// tokenSourceKind 把来源说明归一成三类：file / temp / none。
 // 只有 file（令牌文件可写）才允许在界面上轮换。
+//
+// 注意：环境变量来源已经彻底移除，历史值 "env" 不再有任何分支——
+// 它会落到 none（不鉴权/未知来源），不会悄悄变成可写来源。
 func tokenSourceKind(src string) string {
 	switch {
-	case src == "env":
-		return "env"
 	case strings.HasPrefix(src, "file:"), strings.HasPrefix(src, "generated:"):
 		return "file"
 	case src == "generated-temp":
@@ -641,6 +714,8 @@ func validSession(v string) bool {
 }
 
 func sessionTTLOf() time.Duration {
+	connMu.RLock()
+	defer connMu.RUnlock()
 	if cfg.sessionTTL > 0 {
 		return cfg.sessionTTL
 	}
@@ -648,6 +723,8 @@ func sessionTTLOf() time.Duration {
 }
 
 func rotateGraceOf() time.Duration {
+	connMu.RLock()
+	defer connMu.RUnlock()
 	if cfg.rotateGrace > 0 {
 		return cfg.rotateGrace
 	}
@@ -933,37 +1010,318 @@ func handleFill(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"ok": "1", "results": results})
 }
 
-// env 读取环境变量，为空则用默认值（便于 Docker/Compose 配置）
-func env(key, def string) string {
-	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
-		return v
+// ---------------- 配置：唯一来源 = 配置文件 ----------------
+//
+// 本程序不读取任何环境变量。监听地址、qBittorrent 连接、路径映射、会话有效期、
+// 轮换宽限期、超时全部来自配置文件（-config 指定；不给时按部署形态取默认路径）。
+// 访问令牌只来自与配置文件同目录的 token 文件。
+//
+// 配置文件是唯一真相：界面「保存」写的也是这个文件；改了 listen 需要重启进程
+// 才生效（界面只提示，不会偷偷重启）。
+
+const (
+	// defaultListenAddr 是配置文件没写 listen 时的监听地址：只对本机开放，安全优先。
+	// Docker / FPK 由各自随包的配置文件写明 0.0.0.0:18099。
+	defaultListenAddr = "127.0.0.1:18080"
+	// defaultQbitURL 是配置文件没写 qbitUrl 时的 qBittorrent WebUI 地址。
+	defaultQbitURL = "http://127.0.0.1:10001"
+	// defaultTimeoutSeconds 是访问 qBittorrent 的 HTTP 超时（秒）。
+	defaultTimeoutSeconds = 30
+	// maxTimeoutSeconds 是 timeoutSeconds 的上限，防止把超时写成天文数字。
+	maxTimeoutSeconds = 3600
+)
+
+// pathMapJSON 是 pathMap 在配置文件里的形态，两种写法都接受：
+//   - 对象：{"/vol2/1000/qbit": "/data/qbit"}（推荐）
+//   - 字符串数组：["/vol2/1000/qbit=/data/qbit"]（兼容 0.8.0 及更早的写法）
+//
+// 两种写法最终都归一成 map，程序内部只认 map。
+type pathMapJSON map[string]string
+
+// parsePathMapPairs 解析 "from=to,from2=to2" 这种逗号分隔的映射串。
+func parsePathMapPairs(raw string, out map[string]string) {
+	for _, pair := range strings.Split(raw, ",") {
+		pair = strings.TrimSpace(pair)
+		if pair == "" {
+			continue
+		}
+		kv := strings.SplitN(pair, "=", 2)
+		if len(kv) != 2 {
+			continue
+		}
+		from := strings.TrimSpace(kv[0])
+		if from == "" {
+			continue
+		}
+		out[from] = strings.TrimSpace(kv[1])
 	}
-	return def
 }
 
-// envDuration 读取时长类环境变量（如 SESSION_TTL=2m、TOKEN_ROTATE_GRACE=15s）。
-// 解析失败时打印警告并退回默认值，绝不让一个笔误把服务卡在启动阶段。
-func envDuration(key string, def time.Duration) time.Duration {
-	v := strings.TrimSpace(os.Getenv(key))
-	if v == "" {
+// UnmarshalJSON 兼容对象与字符串数组两种 pathMap 写法。
+func (m *pathMapJSON) UnmarshalJSON(b []byte) error {
+	s := strings.TrimSpace(string(b))
+	if s == "" || s == "null" {
+		*m = nil
+		return nil
+	}
+	out := map[string]string{}
+	if s[0] == '[' {
+		var arr []string
+		if err := json.Unmarshal([]byte(s), &arr); err != nil {
+			return fmt.Errorf("pathMap 数组里必须都是 \"from=to\" 字符串：%v", err)
+		}
+		for _, pair := range arr {
+			parsePathMapPairs(pair, out)
+		}
+	} else {
+		var obj map[string]string
+		if err := json.Unmarshal([]byte(s), &obj); err != nil {
+			// 再给一次机会：整串 "a=/b,c=/d"
+			var single string
+			if err2 := json.Unmarshal([]byte(s), &single); err2 != nil {
+				return fmt.Errorf("pathMap 只支持对象或字符串数组：%v", err)
+			}
+			parsePathMapPairs(single, out)
+		} else {
+			for k, v := range obj {
+				if k = strings.TrimSpace(k); k == "" {
+					continue
+				}
+				out[k] = strings.TrimSpace(v)
+			}
+		}
+	}
+	*m = out
+	return nil
+}
+
+// configDoc 是配置文件的结构，也是 POST /api/config 能写的全部字段。
+// 全部字段可省略：省略即用内置默认值。
+type configDoc struct {
+	Listen         string      `json:"listen"`
+	QbitURL        string      `json:"qbitUrl"`
+	QbitUser       string      `json:"qbitUser"`
+	QbitPass       string      `json:"qbitPass"`
+	PathMap        pathMapJSON `json:"pathMap"`
+	SessionTTL     string      `json:"sessionTTL"`
+	RotateGrace    string      `json:"rotateGrace"`
+	TimeoutSeconds int         `json:"timeoutSeconds"`
+}
+
+// configDocKeys 是配置文件认识的字段名，用来提示拼写错误（未知字段忽略但会告警）。
+var configDocKeys = map[string]struct{}{
+	"listen":         {},
+	"qbitUrl":        {},
+	"qbitUser":       {},
+	"qbitPass":       {},
+	"pathMap":        {},
+	"sessionTTL":     {},
+	"rotateGrace":    {},
+	"timeoutSeconds": {},
+}
+
+// readConfigDoc 读配置文件：返回解析结果、未知字段列表与错误。
+// 未知字段只提示不报错——一个拼写错误不该让服务起不来。
+func readConfigDoc(path string) (configDoc, []string, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return configDoc{}, nil, err
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return configDoc{}, nil, fmt.Errorf("配置文件不是合法 JSON：%v", err)
+	}
+	var doc configDoc
+	if err := json.Unmarshal(b, &doc); err != nil {
+		return configDoc{}, nil, fmt.Errorf("配置文件字段类型不对：%v", err)
+	}
+	unknown := make([]string, 0, 4)
+	for k := range raw {
+		if _, ok := configDocKeys[k]; !ok {
+			unknown = append(unknown, k)
+		}
+	}
+	sort.Strings(unknown)
+	return doc, unknown, nil
+}
+
+// durationFromDoc 解析配置里的时长字段；空 = 默认值，写错 = 默认值 + 一条问题说明。
+func durationFromDoc(raw string, def time.Duration, field string, problems *[]string) time.Duration {
+	s := strings.TrimSpace(raw)
+	if s == "" {
 		return def
 	}
-	d, err := time.ParseDuration(v)
+	d, err := time.ParseDuration(s)
 	if err != nil || d <= 0 {
-		log.Printf("警告：%s=%q 不是合法时长（例如 168h / 10m / 30s），改用默认 %s", key, v, def)
+		*problems = append(*problems, fmt.Sprintf(
+			"%s=%q 不是合法正时长（例如 168h / 10m / 30s），已改用默认 %s", field, s, def))
 		return def
 	}
 	return d
 }
 
+// configFromDoc 把配置文档转成运行时配置：缺字段用默认值，坏字段记问题但不中断启动。
+func configFromDoc(doc configDoc) (config, string) {
+	problems := make([]string, 0, 4)
+	c := config{
+		addr:        defaultListenAddr,
+		qbit:        defaultQbitURL,
+		pathMap:     map[string]string{},
+		timeout:     defaultTimeoutSeconds * time.Second,
+		sessionTTL:  defaultSessionTTL,
+		rotateGrace: defaultRotateGrace,
+		source:      "file",
+	}
+	if s := strings.TrimSpace(doc.Listen); s != "" {
+		if _, _, err := net.SplitHostPort(s); err != nil {
+			problems = append(problems, fmt.Sprintf(
+				"listen=%q 不是合法的 host:port（%v），已改用默认 %s", s, err, defaultListenAddr))
+		} else {
+			c.addr = s
+		}
+	}
+	if s := strings.TrimSpace(doc.QbitURL); s != "" {
+		if n, err := normalizeQbitURL(s); err != nil {
+			problems = append(problems, fmt.Sprintf("qbitUrl=%q 不合法（%v），仍按原样使用", s, err))
+			c.qbit = strings.TrimRight(s, "/")
+		} else {
+			c.qbit = n
+		}
+	}
+	c.user = strings.TrimSpace(doc.QbitUser)
+	c.pass = doc.QbitPass
+	if len(doc.PathMap) > 0 {
+		c.pathMap = make(map[string]string, len(doc.PathMap))
+		for k, v := range doc.PathMap {
+			c.pathMap[k] = v
+		}
+	}
+	c.sessionTTL = durationFromDoc(doc.SessionTTL, c.sessionTTL, "sessionTTL", &problems)
+	c.rotateGrace = durationFromDoc(doc.RotateGrace, c.rotateGrace, "rotateGrace", &problems)
+	if doc.TimeoutSeconds != 0 {
+		if doc.TimeoutSeconds < 0 || doc.TimeoutSeconds > maxTimeoutSeconds {
+			problems = append(problems, fmt.Sprintf(
+				"timeoutSeconds=%d 超出 0..%d，已改用默认 %d",
+				doc.TimeoutSeconds, maxTimeoutSeconds, defaultTimeoutSeconds))
+		} else {
+			c.timeout = time.Duration(doc.TimeoutSeconds) * time.Second
+		}
+	}
+	return c, strings.Join(problems, "；")
+}
+
+// mergedWithDoc 在保留运行时状态（令牌、配置文件路径）的前提下套用配置文档。
+func (c config) mergedWithDoc(doc configDoc) (config, string) {
+	fresh, problem := configFromDoc(doc)
+	fresh.configFile = c.configFile
+	fresh.token = c.token
+	fresh.tokenSource = c.tokenSource
+	fresh.tokenPath = c.tokenPath
+	return fresh, problem
+}
+
+// docOf 把运行时配置还原成配置文档（写盘 / 界面回显用）。
+// 写盘时字段写全，让配置文件自己就是文档。
+func (c config) docOf() configDoc {
+	pm := make(pathMapJSON, len(c.pathMap))
+	for k, v := range c.pathMap {
+		pm[k] = v
+	}
+	return configDoc{
+		Listen:         c.addr,
+		QbitURL:        c.qbit,
+		QbitUser:       c.user,
+		QbitPass:       c.pass,
+		PathMap:        pm,
+		SessionTTL:     c.sessionTTL.String(),
+		RotateGrace:    c.rotateGrace.String(),
+		TimeoutSeconds: int(c.timeout / time.Second),
+	}
+}
+
+// validateConfigDoc 严格校验界面提交的配置：界面上写错要当场报错，不能悄悄退回默认值。
+func validateConfigDoc(doc configDoc) error {
+	listen := strings.TrimSpace(doc.Listen)
+	if listen == "" {
+		return fmt.Errorf("listen 不能为空（例如 0.0.0.0:18099 或 127.0.0.1:18080）")
+	}
+	if _, _, err := net.SplitHostPort(listen); err != nil {
+		return fmt.Errorf("listen=%q 不是合法的 host:port（例如 0.0.0.0:18099）", listen)
+	}
+	for _, f := range []struct{ name, val string }{
+		{"sessionTTL", doc.SessionTTL},
+		{"rotateGrace", doc.RotateGrace},
+	} {
+		v := strings.TrimSpace(f.val)
+		if v == "" {
+			continue
+		}
+		d, err := time.ParseDuration(v)
+		if err != nil || d <= 0 {
+			return fmt.Errorf("%s=%q 不是合法正时长（例如 168h / 10m）", f.name, v)
+		}
+	}
+	if doc.TimeoutSeconds <= 0 || doc.TimeoutSeconds > maxTimeoutSeconds {
+		return fmt.Errorf("timeoutSeconds 需在 1..%d 之间", maxTimeoutSeconds)
+	}
+	return nil
+}
+
+// loadConfig 读取配置文件并写入全局 cfg。任何问题都不阻断启动：
+// 记录到 cfg.configError（界面可见）+ 启动日志，服务仍按默认值/文件里能用的字段起来。
+func loadConfig(path string) {
+	var doc configDoc
+	problems := make([]string, 0, 2)
+	missing := false
+	if strings.TrimSpace(path) == "" {
+		problems = append(problems, "未指定配置文件（-config），使用内置默认值")
+	} else if _, err := os.Stat(path); err != nil {
+		if os.IsNotExist(err) {
+			missing = true
+		} else {
+			problems = append(problems, fmt.Sprintf("无法访问配置文件 %s（%v），使用内置默认值", path, err))
+		}
+	} else if d, unknown, err := readConfigDoc(path); err != nil {
+		problems = append(problems, err.Error()+"，已改用内置默认值")
+	} else {
+		doc = d
+		if len(unknown) > 0 {
+			log.Printf("警告：配置文件 %s 含未知字段 %s（拼写错误？已忽略）",
+				path, strings.Join(unknown, "、"))
+		}
+	}
+	fresh, prob := configFromDoc(doc)
+	if prob != "" {
+		problems = append(problems, prob)
+	}
+	fresh.configFile = path
+	// 首次启动必须把配置真正落盘：配置文件是 qbit 连接（地址/账号/密码）的唯一住所，
+	// 不能只停留在内存默认值——否则「备份 config/ 就够了」这句话是假的。
+	if missing {
+		if err := writeConfigFile(path, fresh.docOf()); err != nil {
+			log.Printf("警告：配置文件 %s 不存在且无法创建（%v）：本次运行使用内置默认值，"+
+				"界面保存也会失败；请检查该目录是否存在且可写", path, err)
+			problems = append(problems, fmt.Sprintf(
+				"找不到配置文件 %s，且无法创建（%v）：使用内置默认值，界面保存会失败", path, err))
+		} else {
+			log.Printf("配置文件 %s 不存在，已生成默认配置（含 qbitUrl / qbitUser / qbitPass / pathMap，权限 0600）", path)
+		}
+	}
+	fresh.configError = strings.Join(problems, "；")
+	cfg = fresh
+}
+
 // ---------------- 连接信息：配置文件 / 界面查看与修改（B-003） ----------------
 
-// defaultConfigFile 返回连接信息配置文件的默认路径，按运行环境自适应：
+// defaultConfigFile 返回配置文件的默认路径，按运行环境自适应：
 //   - 容器内（存在 /.dockerenv）：/config/qbitfm.json —— 根文件系统通常是只读的，/config 是唯一可写卷
 //   - 普通用户 / 二进制安装：$XDG_CONFIG_HOME 或 ~/.config 下的 qbitfm/config.json
 //   - 兜底：/etc/qbitfm/config.json
 //
-// 显式传入 -config 或 CONFIG_FILE 时以它为准；FPK / systemd 等系统级安装建议显式指定到应用数据目录。
+// 显式传入 -config 时以它为准；FPK / systemd 等系统级安装建议显式指定到应用数据目录。
+//
+// 说明：这里的 os.UserConfigDir() 只是「用户配置目录」的通用约定（标准库内部会参考
+// HOME / XDG_CONFIG_HOME 定位目录），不参与任何配置值的读取——配置值只来自上面那些文件。
 func defaultConfigFile() string {
 	if _, err := os.Stat("/.dockerenv"); err == nil {
 		return "/config/qbitfm.json"
@@ -974,79 +1332,45 @@ func defaultConfigFile() string {
 	return "/etc/qbitfm/config.json"
 }
 
-// connFile 是配置文件的结构（也是 /api/config/test 与 POST /api/config 的请求体）。
+// connReq 是 POST /api/config 与 /api/config/test 的请求体。
+// 指针字段 = 「不传就沿用当前值」：旧页面只传 qbit 三项也照样工作。
 // 密码只在这里和内存里出现，任何响应/日志都不得回显。
-type connFile struct {
-	QbitURL  string `json:"qbitUrl"`
-	QbitUser string `json:"qbitUser"`
-	QbitPass string `json:"qbitPass"`
-}
-
-// connReq 是写接口的请求体：比配置文件多一个 clearPass（显式清空密码）。
 type connReq struct {
-	QbitURL   string `json:"qbitUrl"`
-	QbitUser  string `json:"qbitUser"`
-	QbitPass  string `json:"qbitPass"`
-	ClearPass bool   `json:"clearPass"`
+	QbitURL        string       `json:"qbitUrl"`
+	QbitUser       string       `json:"qbitUser"`
+	QbitPass       string       `json:"qbitPass"`
+	ClearPass      bool         `json:"clearPass"`
+	Listen         *string      `json:"listen"`
+	PathMap        *pathMapJSON `json:"pathMap"`
+	SessionTTL     *string      `json:"sessionTTL"`
+	RotateGrace    *string      `json:"rotateGrace"`
+	TimeoutSeconds *int         `json:"timeoutSeconds"`
 }
 
-func readConnFile(path string) (connFile, error) {
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return connFile{}, err
+// writeConfigFile 原子写配置文件：<path>.tmp → rename，权限固定 0600
+// （里面有 qBittorrent 密码，不能让同机其它用户读）。
+func writeConfigFile(path string, doc configDoc) error {
+	if dir := filepath.Dir(path); dir != "" {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return err
+		}
 	}
-	var c connFile
-	if err := json.Unmarshal(b, &c); err != nil {
-		return connFile{}, fmt.Errorf("配置文件不是合法 JSON：%v", err)
-	}
-	return c, nil
-}
-
-// writeConnFile 原子写入：先写 <path>.tmp 再 rename，权限固定 0600。
-func writeConnFile(path string, c connFile) error {
-	b, err := json.MarshalIndent(c, "", "  ")
+	b, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
 		return err
 	}
 	b = append(b, '\n')
-	tmp := path + ".tmp"
-	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
-	if err != nil {
-		return err
-	}
-	if _, err := f.Write(b); err != nil {
-		f.Close()
-		os.Remove(tmp)
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		f.Close()
-		os.Remove(tmp)
-		return err
-	}
-	if err := f.Close(); err != nil {
-		os.Remove(tmp)
-		return err
-	}
-	// OpenFile 的权限只对「新建」生效；已有 tmp 时要再 chmod 一次，确保 0600。
-	if err := os.Chmod(tmp, 0o600); err != nil {
-		os.Remove(tmp)
-		return err
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		os.Remove(tmp)
-		return err
-	}
-	return nil
+	return writeFile0600(path, b)
 }
 
 // ---------------- 访问令牌：留空自动生成（飞牛应用中心上架前置） ----------------
 //
-// 以前 TOKEN 为空等于「完全不鉴权」。这种默认状态直接打包上架，普通用户会在毫无
-// 提示的情况下裸奔（谁扫到端口谁能删种子）。现在留空时自动生成一个随机令牌：
-//   - 优先复用 <连接配置目录>/token（0600）：重启、升级后地址不变，书签不会失效
+// 令牌只有一个来源：<配置文件同目录>/token（0600）。
+//   - 文件已存在（非空）：原样复用 —— 重启、升级后地址不变，书签不会失效
+//   - 文件不存在：生成一个 32 位十六进制随机令牌并写入该文件
 //   - 目录不可写（只读容器且没挂 /config）则只在本次运行生效，日志里明确警告
-//   - 显式配置的 TOKEN（环境变量 / -token）始终优先，且不会被写进任何文件
+//
+// 没有环境变量、也没有 -token 参数：配置只走文件，令牌只走令牌文件。
 const tokenFileName = "token"
 
 // tokenFilePath 返回自动生成令牌的存放路径：与连接配置文件同目录，0600。
@@ -1068,13 +1392,12 @@ func newToken() (string, error) {
 }
 
 // resolveToken 决定最终生效的访问令牌，并返回可打印的来源说明：
-// env（显式配置）/ file:<path>（复用已保存的）/ generated:<path>（新生成并保存）/
+// file:<path>（复用已保存的）/ generated:<path>（新生成并保存）/
 // generated-temp（新生成但存不下，重启会变）/ none（生成失败，不鉴权）。
 // 说明里带路径方便启动日志直接展示；令牌值本身只在调用方决定打印时才输出。
-func resolveToken(explicit, configFile string) (string, string) {
-	if t := strings.TrimSpace(explicit); t != "" {
-		return t, "env"
-	}
+//
+// 令牌只来自 <配置文件同目录>/token —— 没有任何环境变量 / 启动参数入口。
+func resolveToken(configFile string) (string, string) {
 	path := tokenFilePath(configFile)
 	if b, err := os.ReadFile(path); err == nil {
 		if t := strings.TrimSpace(string(b)); t != "" {
@@ -1086,7 +1409,7 @@ func resolveToken(explicit, configFile string) (string, string) {
 	}
 	tok, err := newToken()
 	if err != nil {
-		log.Printf("严重警告：无法生成访问令牌（%v）：本次运行不鉴权，请立刻设置 TOKEN", err)
+		log.Printf("严重警告：无法生成访问令牌（%v）：本次运行不鉴权；请检查 %s 是否可写", err, path)
 		return "", "none"
 	}
 	if err := writeFile0600(path, []byte(tok+"\n")); err != nil {
@@ -1214,12 +1537,7 @@ func writeTokenFile(configFile, tok string) (string, error) {
 }
 
 // rotateTokenCLI 实现 -rotate-token：本机生成新令牌并写盘，用于丢令牌/救急。
-func rotateTokenCLI(explicit, configFile string) int {
-	if strings.TrimSpace(explicit) != "" {
-		fmt.Fprintln(os.Stderr, "错误：当前令牌由 TOKEN 环境变量 / -token 提供，无法用 -rotate-token 修改。")
-		fmt.Fprintln(os.Stderr, "请修改环境变量后重启服务；或取消 TOKEN，让程序改用令牌文件。")
-		return 1
-	}
+func rotateTokenCLI(configFile string) int {
 	tok, err := newToken()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "错误：无法生成新令牌（%v）\n", err)
@@ -1236,17 +1554,9 @@ func rotateTokenCLI(explicit, configFile string) int {
 	return 0
 }
 
-// printTokenCLI 实现 -print-token：打印令牌来源，仅文件来源才打印令牌值。
-// printTokenCLI 是「忘了令牌怎么办」的官方答案：本机执行即可打印当前生效的令牌。
-// 环境变量来源也打印值——能在服务器上执行这条命令的人，本来就能读到 .env / 容器配置，
-// 让他自助取回远比把令牌塞进 URL 或翻聊天记录安全。
-func printTokenCLI(explicit, configFile string) int {
-	if t := strings.TrimSpace(explicit); t != "" {
-		fmt.Println("令牌来源：TOKEN 环境变量 / -token")
-		fmt.Printf("令牌：%s\n", t)
-		printTokenUsage(t)
-		return 0
-	}
+// printTokenCLI 实现 -print-token：打印令牌文件里的当前令牌。
+// 这是「忘了令牌怎么办」的官方答案：本机执行即可取回，不必翻日志或聊天记录。
+func printTokenCLI(configFile string) int {
 	path := tokenFilePath(configFile)
 	b, err := os.ReadFile(path)
 	if err != nil {
@@ -1294,8 +1604,6 @@ func tokenPrintCommand() string {
 func tokenSourceHuman() string {
 	kind := tokenSourceKind(currentTokenSource())
 	switch kind {
-	case "env":
-		return "环境变量 TOKEN / -token（界面只读）"
 	case "file":
 		return "令牌文件 " + currentTokenPath()
 	case "temp":
@@ -1448,16 +1756,24 @@ func probeQbit(ctx context.Context, rawURL, user, pass string) (qbitProbe, error
 }
 
 // connView 是 GET /api/config 的响应（永不含密码，只有 hasPass 布尔）。
+// listen / pathMap / sessionTTL / rotateGrace / timeoutSeconds 都是配置文件字段，
+// 界面上可以改，改完写回同一个文件。
 type connView struct {
-	Source         string `json:"source"`
-	ConfigPath     string `json:"configPath"`
-	CanWrite       bool   `json:"canWrite"`
-	QbitURL        string `json:"qbitUrl"`
-	QbitUser       string `json:"qbitUser"`
-	HasPass        bool   `json:"hasPass"`
-	AuthMode       string `json:"authMode"`
-	TokenEnabled   bool   `json:"tokenEnabled"`
-	ReadonlyReason string `json:"readonlyReason"`
+	Source         string            `json:"source"`
+	ConfigPath     string            `json:"configPath"`
+	CanWrite       bool              `json:"canWrite"`
+	Listen         string            `json:"listen"`
+	QbitURL        string            `json:"qbitUrl"`
+	QbitUser       string            `json:"qbitUser"`
+	HasPass        bool              `json:"hasPass"`
+	PathMap        map[string]string `json:"pathMap"`
+	SessionTTL     string            `json:"sessionTTL"`
+	RotateGrace    string            `json:"rotateGrace"`
+	TimeoutSeconds int               `json:"timeoutSeconds"`
+	AuthMode       string            `json:"authMode"`
+	TokenEnabled   bool              `json:"tokenEnabled"`
+	ConfigError    string            `json:"configError"`
+	ReadonlyReason string            `json:"readonlyReason"`
 }
 
 // connTestResp 是 POST /api/config/test 的响应；test 失败也返回 200，方便前端直接展示原因。
@@ -1474,17 +1790,23 @@ func handleConfigGet(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 405, map[string]string{"error": "GET only"})
 		return
 	}
-	qbitURL, user, pass, source := connNow()
-	canWrite, reason := configWritable(cfg.configFile)
+	live := liveNow()
+	canWrite, reason := configWritable(live.configFile)
 	writeJSON(w, 200, connView{
-		Source:         source,
-		ConfigPath:     cfg.configFile,
+		Source:         live.source,
+		ConfigPath:     live.configFile,
 		CanWrite:       canWrite,
-		QbitURL:        qbitURL,
-		QbitUser:       user,
-		HasPass:        pass != "",
-		AuthMode:       authModeOf(user),
-		TokenEnabled:   cfg.token != "",
+		Listen:         live.addr,
+		QbitURL:        live.qbit,
+		QbitUser:       live.user,
+		HasPass:        live.pass != "",
+		PathMap:        live.pathMap,
+		SessionTTL:     live.sessionTTL.String(),
+		RotateGrace:    live.rotateGrace.String(),
+		TimeoutSeconds: int(live.timeout / time.Second),
+		AuthMode:       authModeOf(live.user),
+		TokenEnabled:   currentToken() != "",
+		ConfigError:    live.configError,
 		ReadonlyReason: reason,
 	})
 }
@@ -1521,7 +1843,7 @@ func handleConfigTest(w http.ResponseWriter, r *http.Request) {
 		// 否则会留下「有用户名、空密码」这种登录必然失败的组合。
 		user, pass = "", ""
 	} else if pass == "" {
-		if _, _, curPass, _ := connNow(); curPass != "" {
+		if curPass := liveNow().pass; curPass != "" {
 			pass = curPass
 		}
 	}
@@ -1554,13 +1876,13 @@ func handleConfigSave(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": err.Error()})
 		return
 	}
-	if canWrite, reason := configWritable(cfg.configFile); !canWrite {
+	live := liveNow()
+	if canWrite, reason := configWritable(live.configFile); !canWrite {
 		writeJSON(w, 409, map[string]string{"error": "配置目录不可写：" + reason})
 		return
 	}
 	user := strings.TrimSpace(req.QbitUser)
-	_, _, curPass, _ := connNow()
-	pass := curPass
+	pass := live.pass
 	switch {
 	case req.ClearPass:
 		// 同 /api/config/test：清空密码即切回 IP 白名单，用户名一并清空。
@@ -1568,12 +1890,44 @@ func handleConfigSave(w http.ResponseWriter, r *http.Request) {
 	case req.QbitPass != "":
 		pass = req.QbitPass
 	}
-	if err := writeConnFile(cfg.configFile, connFile{QbitURL: rawURL, QbitUser: user, QbitPass: pass}); err != nil {
+	// 以运行中的配置为底稿，只覆盖请求带过来的字段：旧页面只传 qbit 三项也能工作。
+	doc := config{
+		addr:        live.addr,
+		qbit:        live.qbit,
+		user:        live.user,
+		pass:        live.pass,
+		pathMap:     live.pathMap,
+		sessionTTL:  live.sessionTTL,
+		rotateGrace: live.rotateGrace,
+		timeout:     live.timeout,
+	}.docOf()
+	doc.QbitURL, doc.QbitUser, doc.QbitPass = rawURL, user, pass
+	if req.Listen != nil {
+		doc.Listen = strings.TrimSpace(*req.Listen)
+	}
+	if req.PathMap != nil {
+		doc.PathMap = *req.PathMap
+	}
+	if req.SessionTTL != nil {
+		doc.SessionTTL = strings.TrimSpace(*req.SessionTTL)
+	}
+	if req.RotateGrace != nil {
+		doc.RotateGrace = strings.TrimSpace(*req.RotateGrace)
+	}
+	if req.TimeoutSeconds != nil {
+		doc.TimeoutSeconds = *req.TimeoutSeconds
+	}
+	// 界面提交的值要严格校验：写错就当场报错，绝不悄悄退回默认值。
+	if err := validateConfigDoc(doc); err != nil {
+		writeJSON(w, 400, map[string]string{"error": err.Error()})
+		return
+	}
+	if err := writeConfigFile(live.configFile, doc); err != nil {
 		writeJSON(w, 500, map[string]string{"error": "写入配置文件失败：" + err.Error()})
 		return
 	}
 	// 写盘成功即视为已保存：即使后面测试失败也不回滚（否则用户改错一个字就丢掉整份配置）。
-	setConn(rawURL, user, pass, "file")
+	applyLive(doc)
 	resetQbitSession() // 强制下次重新登录，避免继续用旧账号的 SID
 	cacheMu.Lock()
 	cacheRep = nil // 让 /api/audit 缓存失效，立刻按新配置重扫
@@ -1590,40 +1944,14 @@ func handleConfigSave(w http.ResponseWriter, r *http.Request) {
 		n := pr.Torrents
 		test.Torrents = &n
 	}
-	writeJSON(w, 200, map[string]any{"ok": 1, "saved": true, "applied": true, "test": test})
-}
-
-// applyConnFile 启动时加载连接信息：配置文件存在就以文件为准，否则沿用环境变量/启动参数。
-// TOKEN 不在这里，也不接受文件覆盖。
-func applyConnFile(path string) {
-	cfg.configFile = path
-	cfg.source = "env"
-	if strings.TrimSpace(path) == "" {
-		return
-	}
-	if st, err := os.Stat(path); err != nil || st.IsDir() {
-		if err != nil && !os.IsNotExist(err) {
-			log.Printf("警告：无法访问配置文件 %s（%v），改用环境变量", path, err)
-		}
-		return
-	}
-	c, err := readConnFile(path)
-	if err != nil {
-		log.Printf("警告：配置文件 %s 读取失败（%v），改用环境变量", path, err)
-		return
-	}
-	urlStr := strings.TrimSpace(c.QbitURL)
-	if urlStr != "" {
-		if n, err := normalizeQbitURL(urlStr); err == nil {
-			urlStr = n
-		} else {
-			log.Printf("警告：配置文件里的 qbit 地址不合法（%v），仍按原样使用", err)
-		}
-		cfg.qbit = urlStr
-	}
-	cfg.user = strings.TrimSpace(c.QbitUser)
-	cfg.pass = c.QbitPass
-	cfg.source = "file"
+	// listen 改了要重启才生效：如实告诉界面，绝不偷偷重启进程。
+	restart := doc.Listen != live.addr
+	writeJSON(w, 200, map[string]any{
+		"ok": 1, "saved": true, "applied": true,
+		"restartRequired": restart,
+		"listen":          doc.Listen,
+		"test":            test,
+	})
 }
 
 // authOnly 包装只读接口：只校验身份，不要求 CSRF 头。
@@ -1744,17 +2072,19 @@ func handleSessionAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	reason := ""
 	switch kind {
-	case "env":
-		reason = "令牌由 TOKEN 环境变量提供，界面不可修改"
 	case "temp":
 		reason = "令牌未能落盘（配置目录不可写），无法在界面轮换"
 	case "none":
 		reason = "当前未启用鉴权（令牌生成失败）"
 	}
 	writeJSON(w, 200, map[string]any{
-		"authed":              ar.ok,
-		"via":                 via,
-		"tokenEnabled":        currentToken() != "",
+		"authed":       ar.ok,
+		"via":          via,
+		"tokenEnabled": currentToken() != "",
+		// configError：配置文件解析/读取问题，空字符串表示正常。
+		// 界面据此提示「你自己的配置文件有笔误」，不用去翻日志。
+		"configError":         cfg.configError,
+		"configPath":          cfg.configFile,
 		"tokenSource":         kind,
 		"tokenSourceDesc":     tokenSourceHuman(),
 		"tokenPath":           currentTokenPath(),
@@ -1799,8 +2129,6 @@ func handleTokenRotateAPI(w http.ResponseWriter, r *http.Request) {
 	if kind != "file" {
 		msg := "令牌来源不可写，界面无法轮换"
 		switch kind {
-		case "env":
-			msg = "令牌由 TOKEN 环境变量提供，界面不可修改"
 		case "temp":
 			msg = "令牌未能落盘（配置目录不可写），无法在界面轮换"
 		case "none":
@@ -2003,18 +2331,13 @@ func newMux() *http.ServeMux {
 }
 
 func main() {
-	var addr, qbitURL, token, pathMap, qbitUser, qbitPass, configFile string
-	flag.StringVar(&addr, "addr", env("LISTEN_ADDR", "127.0.0.1:18080"), "监听地址")
-	flag.StringVar(&qbitURL, "qbit", env("QBIT_URL", "http://127.0.0.1:10001"), "qBittorrent WebUI 地址")
-	flag.StringVar(&token, "token", env("TOKEN", ""), "访问令牌（留空=自动生成并持久化到配置目录，打印在日志里）")
-	flag.StringVar(&pathMap, "pathmap", env("PATH_MAP", ""), "路径映射，逗号分隔 from=to，例如 /vol2/1000/qbit=/data/qbit")
-	flag.StringVar(&qbitUser, "qbit-user", env("QBIT_USER", ""), "qBittorrent WebUI 用户名（留空=按 IP 白名单免登录）")
-	flag.StringVar(&qbitPass, "qbit-pass", env("QBIT_PASS", ""), "qBittorrent WebUI 密码（配合 -qbit-user 使用）")
-	flag.StringVar(&configFile, "config", env("CONFIG_FILE", defaultConfigFile()), "连接信息配置文件路径；文件存在时优先于 qbit 相关环境变量")
-	sessionTTL := flag.Duration("session-ttl", envDuration("SESSION_TTL", defaultSessionTTL), "浏览器会话 Cookie 有效期（默认 168h = 7 天）")
-	rotateGrace := flag.Duration("rotate-grace", envDuration("TOKEN_ROTATE_GRACE", defaultRotateGrace), "令牌轮换后旧令牌的宽限期（默认 10m）")
-	doRotateToken := flag.Bool("rotate-token", false, "本机生成新的访问令牌并写入令牌文件后退出（仅文件来源可用）")
-	doPrintToken := flag.Bool("print-token", false, "打印当前令牌来源与值后退出（仅文件来源打印值）")
+	// 启动参数只有四个：-config / -version / -print-token / -rotate-token。
+	// 其余一切（listen、qbit 连接、pathMap、TTL、超时）都在配置文件里——
+	// 本程序不读取任何环境变量。
+	var configFile string
+	flag.StringVar(&configFile, "config", defaultConfigFile(), "配置文件路径（所有配置的唯一来源；默认按部署形态自适应）")
+	doRotateToken := flag.Bool("rotate-token", false, "本机生成新的访问令牌并写入 <配置文件同目录>/token 后退出")
+	doPrintToken := flag.Bool("print-token", false, "打印当前令牌来源与值后退出")
 	showVersion := flag.Bool("version", false, "打印版本信息后退出")
 	flag.Parse()
 
@@ -2024,46 +2347,33 @@ func main() {
 	}
 	// 两个一次性 CLI：不启动 HTTP 服务。
 	if *doRotateToken {
-		os.Exit(rotateTokenCLI(token, configFile))
+		os.Exit(rotateTokenCLI(configFile))
 	}
 	if *doPrintToken {
-		os.Exit(printTokenCLI(token, configFile))
+		os.Exit(printTokenCLI(configFile))
 	}
 
-	cfg = config{addr: addr, qbit: qbitURL, token: token, pathMap: map[string]string{}, timeout: 30 * time.Second,
-		user: strings.TrimSpace(qbitUser), pass: qbitPass, sessionTTL: *sessionTTL, rotateGrace: *rotateGrace}
-	for _, pair := range strings.Split(pathMap, ",") {
-		if pair == "" {
-			continue
-		}
-		kv := strings.SplitN(pair, "=", 2)
-		if len(kv) == 2 {
-			cfg.pathMap[kv[0]] = kv[1]
-		}
-	}
-	// 配置文件存在则以文件为准（覆盖 QBIT_URL / QBIT_USER / QBIT_PASS）；TOKEN 只认环境变量。
-	applyConnFile(configFile)
+	// 配置的唯一来源：这个文件。读不到/写错都不阻断启动，问题会进 configError。
+	loadConfig(configFile)
 
-	// TOKEN 留空时自动生成并尽量持久化：上架后默认必须是「有鉴权」状态，
-	// 不能靠用户自己去读文档补一个 TOKEN。
-	cfg.token, cfg.tokenSource = resolveToken(token, configFile)
+	// 令牌只有一个来源：<配置文件同目录>/token（不存在则生成并落盘）。
+	cfg.token, cfg.tokenSource = resolveToken(configFile)
 	if tokenSourceKind(cfg.tokenSource) == "file" {
 		cfg.tokenPath = tokenFilePath(configFile)
 	}
 
-	qURL, qUser, qPass, qSource := connNow()
-	if qUser != "" && qPass == "" {
-		log.Printf("警告：配置了 QBIT_USER 但 QBIT_PASS 为空，登录会失败")
+	if cfg.configError != "" {
+		log.Printf("配置警告（config=%s）：%s", configFile, cfg.configError)
 	}
-	// 只打印来源，不打印密码
-	cfgDesc := "env"
-	if qSource == "file" {
-		cfgDesc = "file:" + configFile
+	if cfg.user != "" && cfg.pass == "" {
+		log.Printf("警告：配置文件里填了 qbitUser 但 qbitPass 为空，登录会失败")
 	}
-	log.Printf("qbitfm %s（commit %s）启动：listen=%s qbit=%s token=%s qbit-auth=%s pathmap=%v config=%s",
-		version, commit, addr, qURL, cfg.tokenSource, map[bool]string{true: "账号密码", false: "IP 白名单"}[qUser != ""], cfg.pathMap, cfgDesc)
+	// 只打印来源与关键参数，不打印密码
+	log.Printf("qbitfm %s（commit %s）启动：config=%s listen=%s qbit=%s token=%s qbit-auth=%s pathmap=%v session-ttl=%s rotate-grace=%s timeout=%s",
+		version, commit, configFile, cfg.addr, cfg.qbit, tokenSourceKind(cfg.tokenSource),
+		map[bool]string{true: "账号密码", false: "IP 白名单"}[cfg.user != ""],
+		cfg.pathMap, sessionTTLOf(), rotateGraceOf(), qbitTimeout())
 	// 自动生成的令牌要打得显眼：这正是「上架后用户怎么进来」的唯一入口。
-	// 显式配置的 TOKEN 只报来源，绝不回显值。
 	switch {
 	case strings.HasPrefix(cfg.tokenSource, "generated:"):
 		log.Printf("访问令牌（自动生成，已保存至 %s，重启/升级不变）：%s", tokenFilePath(configFile), cfg.token)
@@ -2071,14 +2381,14 @@ func main() {
 		log.Printf("也可以在页面登录框直接粘贴令牌；CLI 请用 -H 'X-Token: <令牌>'")
 	case cfg.tokenSource == "generated-temp":
 		log.Printf("访问令牌（自动生成，未能落盘，重启后会变）：%s", cfg.token)
-		log.Printf("建议挂载一个可写目录并把 CONFIG_FILE 指过去，或显式设置 TOKEN 以固定令牌")
+		log.Printf("建议把配置文件放到可写目录（-config 指过去），令牌文件会生成在它旁边")
 	case strings.HasPrefix(cfg.tokenSource, "file:"):
 		log.Printf("访问令牌（读取自 %s）：%s", tokenFilePath(configFile), cfg.token)
 	case cfg.tokenSource == "none":
-		log.Printf("访问令牌：未启用鉴权（生成失败）—— 请立刻显式设置 TOKEN")
+		log.Printf("访问令牌：未启用鉴权（生成失败）—— 请检查 %s 是否可写", tokenFilePath(configFile))
 	}
 	log.Printf("会话 Cookie：HttpOnly + SameSite=Strict，有效期 %s；HTTPS/反代 X-Forwarded-Proto: https 时自动加 Secure", sessionTTLOf())
-	if err := http.ListenAndServe(addr, newMux()); err != nil {
+	if err := http.ListenAndServe(cfg.addr, newMux()); err != nil {
 		log.Fatal(err)
 	}
 }

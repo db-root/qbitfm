@@ -19,7 +19,7 @@ go build ./...          # 首次构建即完成，无外部依赖
 # 1) 假 qBittorrent：监听 127.0.0.1:18999
 python3 mock/qbit_mock.py &
 
-# 2) 假文件（mock 的 save_path 是 /vol2/1000/qbit，用 -pathmap 指到临时目录）
+# 2) 假文件（mock 的 save_path 是 /vol2/1000/qbit，用 pathMap 指到临时目录）
 mkdir -p /tmp/qbit-mock/vol2/1000/qbit/电影/电影A.2024.1080p
 mkdir -p /tmp/qbit-mock/vol2/1000/qbit/电视剧/缺一集.2025.S01
 mkdir -p /tmp/qbit-mock/vol2/1000/qbit/电视剧/正常剧.E01
@@ -27,16 +27,22 @@ touch /tmp/qbit-mock/vol2/1000/qbit/电影/电影A.2024.1080p/a.mp4
 touch /tmp/qbit-mock/vol2/1000/qbit/电视剧/缺一集.2025.S01/e1.mkv
 touch /tmp/qbit-mock/vol2/1000/qbit/电视剧/正常剧.E01/x.mp4
 
-# 3) 服务
-go run . -addr 127.0.0.1:28080 -qbit http://127.0.0.1:18999 \
-         -token dev -pathmap /vol2/1000/qbit=/tmp/qbit-mock/vol2/1000/qbit
-# 打开 http://127.0.0.1:28080/?token=dev
+# 3) 服务（配置全在临时配置文件里：不读环境变量）
+cat > /tmp/qbitfm-dev.json <<'JSON'
+{
+  "listen": "127.0.0.1:28080",
+  "qbitUrl": "http://127.0.0.1:18999",
+  "pathMap": {"/vol2/1000/qbit": "/tmp/qbit-mock/vol2/1000/qbit"}
+}
+JSON
+go run . -config /tmp/qbitfm-dev.json
+# 令牌自动生成在 /tmp/token；打开 http://127.0.0.1:28080/?token=<令牌>
 ```
 
 mock 自带的辅助接口：
 
 - `GET /__calls`：看收到了哪些写接口调用（验证删除/暂停/重新校验是否真的发出、参数对不对）
-- `GET /__reset`：清空登录会话（验证 `QBIT_USER/QBIT_PASS` 的自动重登）
+- `GET /__reset`：清空登录会话（验证配置文件里 `qbitUser`/`qbitPass` 的自动重登）
 - `MOCK_AUTH=1 python3 mock/qbit_mock.py`：开启「必须登录」模式（账号 `admin` / 密码 `secret`）
 
 ## 提交前必须跑的检查
@@ -64,9 +70,9 @@ curl -s "http://127.0.0.1:28080/api/audit?token=dev" | jq '{total,ok,partial,zom
 使用 [Conventional Commits](https://www.conventionalcommits.org/)，说明可以用中文：
 
 ```
-feat: 支持 QBIT_USER/QBIT_PASS 登录
+feat: 支持 qbitUser/qbitPass 登录
 fix(ui): 修复缺失明细折叠后高度不回收
-docs: 补充 PATH_MAP 的排查步骤
+docs: 补充 pathMap 的排查步骤
 chore(ci): 缓存 go module
 refactor: 抽出 path 解析
 ```

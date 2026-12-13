@@ -13,15 +13,20 @@ mkdir -p "$LOG_DIR" 2>/dev/null || true
 
 echo "升级后检查（数据是否还在）："
 if [ -f "$CONFIG_FILE" ]; then
-	echo "  [ok] 连接配置仍在：$CONFIG_FILE"
+	echo "  [ok] 配置仍在（含 qbit 连接）：$CONFIG_FILE"
 else
-	echo "  [warn] 连接配置不存在：$CONFIG_FILE（本次会种一份默认配置）" >&2
+	echo "  [warn] 配置不存在：$CONFIG_FILE（本次会种一份默认配置）" >&2
 	umask 077
 	cat >"$CONFIG_FILE" <<'JSON'
 {
+  "listen": "0.0.0.0:18099",
   "qbitUrl": "http://127.0.0.1:10001",
   "qbitUser": "",
-  "qbitPass": ""
+  "qbitPass": "",
+  "pathMap": {},
+  "sessionTTL": "168h",
+  "rotateGrace": "10m",
+  "timeoutSeconds": 30
 }
 JSON
 	chmod 600 "$CONFIG_FILE" 2>/dev/null || true
