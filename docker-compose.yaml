@@ -1,7 +1,8 @@
 # qbitfm 示例编排
 # 1) 修改 volumes 为你的 qBittorrent 保存路径（必须与 qbit 里一致）
-# 2) 在 .env 里设置 TOKEN（或直接写 environment）
-# 3) docker compose up -d  →  http://<host>:18099/?token=<TOKEN>
+# 2) 不需要设 TOKEN：首次启动会把访问令牌生成到 /config/token（挂在 ./config，重建/升级不丢）
+# 3) docker compose up -d → 取令牌：docker exec qbitfm /qbitfm -print-token
+#    首次访问 http://<host>:18099/?token=<令牌> 会 302 到不带令牌的地址
 
 services:
   qbitfm:
@@ -17,7 +18,10 @@ services:
       # qBittorrent WebUI 有 IP 白名单（WebUI\AuthSubnetWhitelist），127.0.0.1 通常不放行。
       # 填宿主的 Tailscale/内网 IP，或把容器源地址加进 qbit 白名单。示例用 Tailscale IP：
       QBIT_URL: ${QBIT_URL:-http://100.80.0.2:10001}
-      TOKEN: ${TOKEN:?请在 .env 中设置 TOKEN}
+      # 访问令牌默认由程序自动生成到 CONFIG_FILE 同目录（这里就是 /config/token），
+      # 界面里可直接轮换。只有在必须固定令牌时才显式设置 TOKEN —— 一旦设置，
+      # 环境变量优先级最高，界面会变成只读（重启也不会回滚成你界面里填的值）。
+      # TOKEN: 固定令牌才打开这行
       # 连接信息配置文件。文件存在时优先于上面的 QBIT_URL / QBIT_USER / QBIT_PASS，
       # 也就是「界面里改的连接信息」说话。TOKEN 只认环境变量，不受这个文件影响。
       CONFIG_FILE: /config/qbitfm.json

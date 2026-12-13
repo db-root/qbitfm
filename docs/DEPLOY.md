@@ -31,7 +31,7 @@ services:
     environment:
       LISTEN_ADDR: 0.0.0.0:18099
       QBIT_URL: http://127.0.0.1:10001
-      TOKEN: ${TOKEN:?请在 .env 里设置 TOKEN}
+      # 不设 TOKEN：访问令牌由程序生成到 /config/token（挂 ./config，重建/升级不丢），界面可轮换
       CONFIG_FILE: /config/qbitfm.json    # 界面里改的连接信息存这里（见下节）
     volumes:
       - /vol2/1000/qbit:/vol2/1000/qbit:ro
@@ -184,7 +184,7 @@ services:
     environment:
       LISTEN_ADDR: 0.0.0.0:18099
       QBIT_URL: http://127.0.0.1:10001
-      TOKEN: ${TOKEN:?请在 .env 里设置 TOKEN}
+      # 不设 TOKEN（默认自动生成到 CONFIG_FILE 同目录；只有必须固定令牌时才设）
       QBIT_USER: ${QBIT_USER:?请在 .env 里设置 QBIT_USER}
       QBIT_PASS: ${QBIT_PASS:?请在 .env 里设置 QBIT_PASS}
     volumes:

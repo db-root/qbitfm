@@ -98,7 +98,8 @@ services:
     environment:
       - LISTEN_ADDR=0.0.0.0:18099
       - QBIT_URL=http://127.0.0.1:10001
-      - TOKEN=replace-with-your-own-random-string
+      # No TOKEN needed: it is generated into /config/token on first run and can be rotated in the UI
+      - CONFIG_FILE=/config/qbitfm.json
     volumes:
       - /data/qbit:/data/qbit:ro   # must match qBittorrent's save path exactly
 ```

@@ -182,8 +182,8 @@ services:
     environment:
       - LISTEN_ADDR=0.0.0.0:18099
       - QBIT_URL=http://127.0.0.1:10001
-      # 想用界面里的「轮换访问令牌」：删掉 TOKEN，改为挂载可写 /config 并设 CONFIG_FILE=/config/qbitfm.json
-      - TOKEN=换成你自己的随机串
+      # 不需要设 TOKEN：首次启动自动生成到 /config/token，界面里可直接轮换
+      - CONFIG_FILE=/config/qbitfm.json
     volumes:
       - /vol2/1000/qbit:/vol2/1000/qbit:ro   # 必须与 qBittorrent 的保存路径一致
 ```
