@@ -248,13 +248,13 @@
       <col data-col="act" style="width:196px">
     </colgroup>
     <thead><tr>
-      <th data-col="check"><input type="checkbox" id="checkAll" aria-label="全选" data-i18n-title="selectAll"><span class="grip" data-grip="check" title="拖动调整列宽，双击恢复默认" data-i18n-title="gripTitle" aria-hidden="true"></span></th>
+      <th data-col="check"><input type="checkbox" id="checkAll" aria-label="全选" data-i18n-title="selectAll"></th>
       <th data-col="state" class="sortable" data-sort="state" aria-sort="none" tabindex="0"><span class="lbl" data-i18n="colState">状态</span><span class="sort-ind" aria-hidden="true"></span><span class="grip" data-grip="state" title="拖动调整列宽，双击恢复默认" data-i18n-title="gripTitle" aria-hidden="true"></span></th>
       <th data-col="name" class="sortable" data-sort="name" aria-sort="none" tabindex="0"><span class="lbl" data-i18n="colName">名称</span><span class="sort-ind" aria-hidden="true"></span><span class="grip" data-grip="name" title="拖动调整列宽，双击恢复默认" data-i18n-title="gripTitle" aria-hidden="true"></span></th>
       <th data-col="cat" class="sortable" data-sort="cat" aria-sort="none" tabindex="0"><span class="lbl" data-i18n="colCat">分类</span><span class="sort-ind" aria-hidden="true"></span><span class="grip" data-grip="cat" title="拖动调整列宽，双击恢复默认" data-i18n-title="gripTitle" aria-hidden="true"></span></th>
       <th data-col="size" class="sortable" data-sort="size" aria-sort="none" tabindex="0"><span class="lbl" data-i18n="colSize">体积</span><span class="sort-ind" aria-hidden="true"></span><span class="grip" data-grip="size" title="拖动调整列宽，双击恢复默认" data-i18n-title="gripTitle" aria-hidden="true"></span></th>
       <th data-col="miss" class="sortable" data-sort="miss" aria-sort="none" tabindex="0"><span class="lbl" data-i18n="colMiss">缺失</span><span class="sort-ind" aria-hidden="true"></span><span class="grip" data-grip="miss" title="拖动调整列宽，双击恢复默认" data-i18n-title="gripTitle" aria-hidden="true"></span></th>
-      <th data-col="act"><span class="lbl" data-i18n="colAct">操作</span><span class="grip" data-grip="act" title="拖动调整列宽，双击恢复默认" data-i18n-title="gripTitle" aria-hidden="true"></span></th>
+      <th data-col="act"><span class="lbl" data-i18n="colAct">操作</span></th>
     </tr></thead>
     <tbody id="rows"><tr><td colspan="7" class="dim" data-i18n="loading">加载中…</td></tr></tbody>
   </table>
@@ -848,6 +848,8 @@ const COLW_KEY = 'qbitAuditColW';
 const COL_ORDER = ['check','state','name','cat','size','miss','act'];
 const COL_DEF = {check:44, state:110, name:420, cat:96, size:104, miss:200, act:196};
 const COL_MIN = {check:36, state:90, name:260, cat:80, size:90, miss:120, act:190};
+// 固定列：宽度锁死、不可拖动（复选框与操作列由用户明确要求固定；以后操作列加按钮时再放开）
+const COL_FIXED = {check:44, act:196};
 const SEV_RANK = {zombie:0, partial:1, unknown:2, incomplete:3, ok:4};
 const SORT_COLS = {state:1, name:1, cat:1, size:1, miss:1}; // 复选框列与操作列不可排序
 
@@ -868,6 +870,7 @@ function loadColW(){
       if(isFinite(v) && v > 0) w[k] = Math.max(COL_MIN[k], Math.round(v));
     });
     if(o.nameAuto === false) w.nameAuto = false;
+    Object.keys(COL_FIXED).forEach(k => { w[k] = COL_FIXED[k]; });   // 固定列不吃历史值
   } catch(e){}
   return w;
 }
@@ -888,6 +891,7 @@ function applyCols(){
   const wrap = $('#tableWrap'), tbl = $('#tbl');
   if(!wrap || !tbl) return 0;
   const avail = wrap.clientWidth || 0;
+  Object.keys(COL_FIXED).forEach(k => { COLW[k] = COL_FIXED[k]; });   // 固定列宽度恒等于设定值
   if(!COL_NORMALIZED && avail > 0){
     COL_NORMALIZED = true;
     let s = 0;
@@ -895,7 +899,7 @@ function applyCols(){
     if(s > avail){
       // 先按比例压缩（观感更接近原来的相对宽度），压到最小宽度的列就不再动
       const scale = avail / s;
-      COL_ORDER.forEach(k => { COLW[k] = Math.max(COL_MIN[k], Math.round(COLW[k] * scale)); });
+      COL_ORDER.forEach(k => { if(!COL_FIXED[k]) COLW[k] = Math.max(COL_MIN[k], Math.round(COLW[k] * scale)); });
       // 再贪心收敛：从最宽的列开始扣，直到刚好装进容器（都到最小还装不下就允许溢出）
       let sum2 = 0;
       COL_ORDER.forEach(k => { sum2 += COLW[k]; });
@@ -943,7 +947,8 @@ function colAvail(){
 
 function shiftWidths(key, newW){
   const i = COL_ORDER.indexOf(key);
-  if(i < 0) return;
+  if(i < 0 || COL_FIXED[key]) return;   // 固定列不参与拖拽
+
   const from = COLW[key];
   const to = Math.max(COL_MIN[key], Math.round(newW));
   if(to === from) return;
@@ -955,7 +960,7 @@ function shiftWidths(key, newW){
     let need = -back;
     for(let h = 1; h < COL_ORDER.length && need > 0; h++){
       const k = COL_ORDER[(i + h) % COL_ORDER.length];
-      if(k === key) continue;
+      if(k === key || COL_FIXED[k]) continue;   // 固定列不让位
       const can = Math.max(0, COLW[k] - COL_MIN[k]);   // 该列还能让出多少
       const take = Math.min(can, need);
       COLW[k] -= take; need -= take;
@@ -967,7 +972,7 @@ function shiftWidths(key, newW){
   if(colAvail() > 0 && over0 > 0) back = Math.max(0, back - Math.min(over0, back));
   for(let h = 1; h < COL_ORDER.length && back > 0; h++){
     const k = COL_ORDER[(i + h) % COL_ORDER.length];
-    if(k === key) continue;
+    if(k === key || COL_FIXED[k]) continue;   // 固定列不接空间
     COLW[k] += back; back = 0;    // 剩余空间还给右侧邻列（总宽保持不变）
   }
 }
@@ -1016,7 +1021,7 @@ function startColDrag(ev, key){
 
 // 双击手柄 = 该列恢复默认宽度
 function resetColWidth(key){
-  if(!COL_MIN[key]) return;
+  if(!COL_MIN[key] || COL_FIXED[key]) return;   // 固定列无复位
   COLW[key] = COL_DEF[key];
   // 复位后重新配平：总和不足则补给名称列；超出容器则从最宽的列开始回收（不低于最小宽度）
   let sum = 0;
