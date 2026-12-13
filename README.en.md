@@ -18,11 +18,21 @@ qBittorrent does not scan the disk on its own, and apps such as media servers or
 
 ## Why
 
-- qBittorrent has no notion of "the file was deleted behind my back"; the entry stays and looks healthy.
-- Manual checking means opening the torrent, reading the save path, and `ls`-ing directories one by one — unworkable past a few dozen torrents.
-- Blindly rechecking/resuming to "see" what is missing costs disk I/O and bandwidth, and on private trackers counts as download traffic.
+I seed from qBittorrent on a NAS, and media/photo apps delete files **without telling qBittorrent**. The same failure repeats:
 
-qbitfm answers one question quickly and safely: **which torrents no longer have their files on disk?**
+- the file is long gone, yet the torrent still claims **100% seeding**;
+- one day a recheck or a stray "Resume" pulls gigabytes (sometimes hundreds) back;
+- manual checking does not scale past a few dozen torrents — open each one, copy the save path, `ls` the directory;
+- rechecking everything to find out costs disk I/O and bandwidth, and on private trackers counts as download traffic.
+
+So the goal is deliberately narrow: **answer one question as fast and safely as possible — which torrents no longer have their files on disk?**
+
+- **Fast**: only `stat` metadata, never file contents — hundreds of torrents in seconds.
+- **Accurate**: still-downloading torrents are classified separately, never reported as missing.
+- **Safe**: read-only by default; deleting a torrent keeps files unless you tick the box; fill/force-check spell out the cost and ask for confirmation.
+- **Simple**: single static binary with an embedded UI, zero external dependencies, runs with read-only mounts, collects no data at all.
+
+> It does not replace qBittorrent; it only adds the one thing qBittorrent refuses to do: **reconcile the disk with the torrent list**.
 
 ## Features
 
