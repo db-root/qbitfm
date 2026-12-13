@@ -84,7 +84,9 @@
   body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue","PingFang SC","Microsoft YaHei",sans-serif;padding-bottom:var(--foot-h)}
   header{padding:18px 22px;border-bottom:1px solid var(--line);display:flex;gap:16px;align-items:center;flex-wrap:wrap}
   h1{font-size:16px;margin:0;font-weight:600;letter-spacing:.3px}
-  .brand{width:26px;height:26px;border-radius:6px;flex:0 0 auto;display:block}
+  /* 顶栏图标：PNG 自带圆角与透明角，CSS 不再二次裁圆角 */
+  .brand{width:38px;height:38px;border-radius:0;flex:0 0 auto;display:block}
+  @media (max-width:520px){ .brand{width:34px;height:34px} }
   .sub{color:var(--dim);font-size:12px}
   .spacer{flex:1}
   button{background:var(--btn-bg);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:7px 12px;font-size:13px;cursor:pointer;white-space:nowrap}
