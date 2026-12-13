@@ -1,0 +1,28 @@
+#!/bin/sh
+# qbitfm · 停止（先 TERM 等 10 秒，超时才 KILL）
+set -u
+_DIR=$(cd -- "$(dirname -- "$0")" && pwd)
+. "$_DIR/common.sh" "$_DIR/stop"
+
+if ! _pid=$(read_pid); then
+	rm -f "$PID_FILE"
+	echo "qbitfm 未在运行"
+	exit 0
+fi
+
+kill -TERM "$_pid" 2>/dev/null || true
+_i=0
+while [ "$_i" -lt 10 ]; do
+	kill -0 "$_pid" 2>/dev/null || break
+	_i=$((_i + 1))
+	sleep 1
+done
+
+if kill -0 "$_pid" 2>/dev/null; then
+	echo "pid=$_pid 10 秒内未退出，强制结束" >&2
+	kill -KILL "$_pid" 2>/dev/null || true
+	sleep 1
+fi
+
+rm -f "$PID_FILE"
+echo "qbitfm 已停止"

@@ -1,0 +1,19 @@
+#!/bin/sh
+# qbitfm · 状态：0=运行中且 /healthz 正常；1=进程在但探活失败；3=未运行
+set -u
+_DIR=$(cd -- "$(dirname -- "$0")" && pwd)
+. "$_DIR/common.sh" "$_DIR/status"
+
+ensure_persistent_dirs
+
+if _pid=$(read_pid); then
+	if http_ok; then
+		echo "qbitfm 运行中（pid=$_pid，端口 $SERVICE_PORT，/healthz=ok）"
+		exit 0
+	fi
+	echo "qbitfm 进程存在（pid=$_pid），但 http://127.0.0.1:$SERVICE_PORT/healthz 无响应" >&2
+	exit 1
+fi
+
+echo "qbitfm 未运行（PID 文件：$PID_FILE）"
+exit 3

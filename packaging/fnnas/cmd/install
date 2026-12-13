@@ -1,0 +1,42 @@
+#!/bin/sh
+# qbitfm · 安装
+#
+# 安装期只做三件事：
+#   1. 把 etc/var/home/tmp 指向 /vol1/@app*（升级才不丢数据）
+#   2. 种一份最小连接配置（已存在则绝不覆盖）
+#   3. 把安装向导收集到的答案写进配置（由 wizard/apply.sh 负责）
+# 令牌文件不在这里生成：交给程序首次启动时自动生成并打印到日志，
+# 保证「文件来源」语义（UI 才能轮换），也避免脚本自己造一个弱令牌。
+set -u
+_DIR=$(cd -- "$(dirname -- "$0")" && pwd)
+. "$_DIR/common.sh" "$_DIR/install"
+
+ensure_persistent_dirs
+mkdir -p "$LOG_DIR" 2>/dev/null || true
+
+if [ ! -f "$CONFIG_FILE" ]; then
+	umask 077
+	cat >"$CONFIG_FILE" <<'JSON'
+{
+  "qbitUrl": "http://127.0.0.1:10001",
+  "qbitUser": "",
+  "qbitPass": ""
+}
+JSON
+	chmod 600 "$CONFIG_FILE" 2>/dev/null || true
+	echo "已生成默认连接配置：$CONFIG_FILE"
+else
+	echo "保留已有连接配置（不覆盖）：$CONFIG_FILE"
+fi
+
+# 向导答案（安装器的表单值以 QBITFM_QBIT_* 环境变量传入）；没有答案时脚本自行退出 0
+if [ -x "$APP_ROOT/wizard/apply.sh" ]; then
+	"$APP_ROOT/wizard/apply.sh" || echo "警告：向导答案写入失败，可在界面里手动填写连接信息" >&2
+fi
+
+echo "安装完成："
+echo "  安装目录（升级会整体替换）：$APP_ROOT"
+echo "  配置/令牌（/vol1/@appconf/$APP_NAME，升级保留）：$ETC_DIR"
+echo "  日志/PID（/vol1/@appdata/$APP_NAME，升级保留）：$VAR_DIR"
+echo "  端口：$SERVICE_PORT"
+echo "首次启动后令牌打印在：$LOG_FILE（也可在界面里改；文件位置 $TOKEN_FILE）"

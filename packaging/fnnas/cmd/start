@@ -1,0 +1,73 @@
+#!/bin/sh
+# qbitfm · 启动
+#
+# 只传 -addr 与 -config 两个参数：
+#   - 不传 -token、不设 TOKEN -> UI 的「轮换访问令牌」保持可用（环境变量优先级最高）
+#   - 不传 -qbit / -qbit-user / -qbit-pass -> 连接信息一律以 etc/qbitfm.json 为准，
+#     界面改完立即生效且升级保留；缺字段时由程序自己的默认值兜底
+set -u
+_DIR=$(cd -- "$(dirname -- "$0")" && pwd)
+. "$_DIR/common.sh" "$_DIR/start"
+
+ensure_persistent_dirs
+
+if _pid=$(read_pid); then
+	echo "qbitfm 已在运行（pid=$_pid，端口 $SERVICE_PORT）"
+	exit 0
+fi
+
+BIN=$(binary_path)
+if [ ! -x "$BIN" ]; then
+	echo "启动失败：找不到可执行文件 $BIN（本机架构 $(uname -m)）" >&2
+	exit 78
+fi
+
+mkdir -p "$LOG_DIR" 2>/dev/null || true
+if [ ! -d "$LOG_DIR" ] || [ ! -w "$LOG_DIR" ]; then
+	echo "启动失败：日志目录不可写 $LOG_DIR（检查 etc/var 是否指向 @app*，或权限是否被改过）" >&2
+	exit 73
+fi
+
+# 可选降权：QBITFM_RUNAS（或安装器传入的 TRIM_PKGUSER）非空且当前是 root 时用 setpriv 切换。
+# setpriv 是 exec 语义，PID 仍是 qbitfm 本身，stop 能正常送信号。
+RUNAS="${QBITFM_RUNAS:-${TRIM_PKGUSER:-}}"
+RUNNER=""
+if [ -n "$RUNAS" ] && [ "$(id -u)" = "0" ]; then
+	if command -v setpriv >/dev/null 2>&1; then
+		RUNNER="setpriv --reuid=$RUNAS --regid=$RUNAS --clear-groups --"
+	else
+		echo "提示：未找到 setpriv，无法降权到 $RUNAS，将以当前用户运行" >&2
+	fi
+fi
+
+# shellcheck disable=SC2086
+nohup $RUNNER "$BIN" -addr "$BIND_ADDR:$SERVICE_PORT" -config "$CONFIG_FILE" \
+	>>"$LOG_FILE" 2>&1 &
+_pid=$!
+printf '%s\n' "$_pid" >"$PID_FILE"
+
+_i=0
+while [ "$_i" -lt 15 ]; do
+	if ! kill -0 "$_pid" 2>/dev/null; then
+		echo "启动失败：进程已退出（端口 $SERVICE_PORT 可能被占用），最近日志：" >&2
+		tail -n 20 "$LOG_FILE" 2>/dev/null >&2 || true
+		rm -f "$PID_FILE"
+		exit 1
+	fi
+	if http_ok; then
+		echo "qbitfm 已启动（pid=$_pid，监听 $BIND_ADDR:$SERVICE_PORT）"
+		echo "  配置文件：$CONFIG_FILE"
+		echo "  日志：$LOG_FILE"
+		if [ -f "$TOKEN_FILE" ]; then
+			echo "  令牌文件：$TOKEN_FILE（0600，升级保留）"
+		else
+			echo "  令牌：首次启动时自动生成到 $TOKEN_FILE"
+		fi
+		exit 0
+	fi
+	_i=$((_i + 1))
+	sleep 1
+done
+
+echo "警告：进程在跑（pid=$_pid）但 /healthz 15 秒内无响应，请查 $LOG_FILE" >&2
+exit 1

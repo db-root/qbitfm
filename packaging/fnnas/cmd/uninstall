@@ -1,0 +1,44 @@
+#!/bin/sh
+# qbitfm · 卸载
+#
+# 默认保留用户数据（配置、令牌、日志）；只有用户明确选择「删除数据」时
+# （--purge 参数或 QBITFM_PURGE=1）才清理 @appconf / @appdata / @apphome / @apptemp。
+# 这样误点卸载不会把 qBittorrent 的连接信息和访问令牌一起干掉。
+set -u
+_DIR=$(cd -- "$(dirname -- "$0")" && pwd)
+. "$_DIR/common.sh" "$_DIR/uninstall"
+
+_purge=0
+for _a in "$@"; do
+	case "$_a" in
+		--purge|-p) _purge=1 ;;
+	esac
+done
+[ "${QBITFM_PURGE:-0}" = "1" ] && _purge=1
+
+"$_DIR/stop" || true
+
+_wipe() { # $1=安装目录内的名字 $2=@app* 种类
+	_target="$APP_ROOT/$1"
+	if [ -L "$_target" ]; then
+		rm -rf "$(persist_dir_of "$2")"
+		rm -f "$_target"
+	else
+		rm -rf "$_target"
+	fi
+}
+
+if [ "$_purge" = "1" ]; then
+	echo "按用户选择删除数据："
+	for _pair in "etc:appconf" "var:appdata" "home:apphome" "tmp:apptemp"; do
+		_wipe "${_pair%%:*}" "${_pair##*:}"
+		echo "  已删除 ${_pair%%:*}（$(persist_dir_of "${_pair##*:}")）"
+	done
+	echo "卸载完成，数据已清除"
+	exit 0
+fi
+
+echo "卸载完成，已保留以下数据（重新安装可直接恢复）："
+echo "  配置与令牌：$(persist_dir_of appconf)"
+echo "  日志与运行数据：$(persist_dir_of appdata)"
+echo "如需彻底删除：选择「卸载并删除数据」，或执行 $APP_ROOT/cmd/uninstall --purge"
