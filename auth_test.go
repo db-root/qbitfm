@@ -504,11 +504,13 @@ func TestValidateNewToken(t *testing.T) {
 		{"空=自动生成", "", true},
 		{"16 位随机", "a1b2c3d4e5f60718", true},
 		{"128 位", strings.Repeat("a1", 64), true},
-		{"太短", "a1b2c3", false},
-		{"太长", strings.Repeat("a1", 65), false},
+		// 长度与强度不再限制：短令牌、纯数字、常见弱值都允许（只提示）
+		{"9 位短令牌", "abc123xyz", true},
+		{"3 位极短", "a1b", true},
+		{"纯数字", "1234567890123456", true},
+		{"弱令牌", "password1234567890", true},
+		{"超长 200 位", strings.Repeat("a1", 100), true},
 		{"与当前相同", "current-token-123456", false},
-		{"纯数字", "1234567890123456", false},
-		{"弱令牌", "password1234567890", false},
 		{"带空格", "a1b2c3d4e5f60718 9", false},
 		{"中文", "a1b2c3d4e5f60718中文", false},
 	}
@@ -519,6 +521,18 @@ func TestValidateNewToken(t *testing.T) {
 		}
 		if !c.ok && err == nil {
 			t.Errorf("%s：应拒绝，却通过", c.name)
+		}
+	}
+}
+
+// 强度提示只给建议，不拦人：短/纯数字/常见弱值都要能通过校验。
+func TestTokenStrength(t *testing.T) {
+	if s := tokenStrength("a1b2c3d4e5f60718"); s != "" {
+		t.Errorf("正常 16 位随机值不应有提示，得到 %q", s)
+	}
+	for _, tok := range []string{"abc123xyz", "1", "12345678901234567890", "password1234567890", "aaaaaaaaaaaa"} {
+		if tokenStrength(tok) == "" {
+			t.Errorf("%q 应该给出强度提示", tok)
 		}
 	}
 }

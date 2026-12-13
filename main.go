@@ -1139,13 +1139,11 @@ var weakTokens = map[string]bool{
 	"qbitfm": true, "qbitfm123": true, "abcdefghijklmnop": true,
 }
 
-// validateNewToken 校验用户手填的新令牌；空字符串表示「自动生成」，由调用方处理。
+// validateNewToken 只做「结构合法性」检查；空字符串表示「自动生成」，由调用方处理。
+// 长度与强度**不做硬性限制**（用户要求：想用短令牌也行），弱令牌只在响应里提示、不拦截。
 func validateNewToken(tok, current string) error {
 	if tok == "" {
 		return nil
-	}
-	if len(tok) < 16 || len(tok) > 128 {
-		return fmt.Errorf("新令牌长度需在 16–128 个字符之间（当前 %d 个）", len(tok))
 	}
 	if tok != strings.TrimSpace(tok) {
 		return fmt.Errorf("新令牌不能以空白字符开头或结尾")
@@ -1158,6 +1156,18 @@ func validateNewToken(tok, current string) error {
 	if tok == current {
 		return fmt.Errorf("新令牌不能与当前令牌相同")
 	}
+	return nil
+}
+
+// tokenStrength 给出「不建议但允许」的强度提示；返回空字符串表示没意见。
+// 注意：它绝不能用来说明轮换失败——轮换成功与否只由 validateNewToken 和写盘决定。
+func tokenStrength(tok string) string {
+	if tok == "" {
+		return ""
+	}
+	if len(tok) < 12 {
+		return fmt.Sprintf("新令牌只有 %d 个字符，较短；被人猜中的风险更高（不影响使用）", len(tok))
+	}
 	digits := true
 	for _, r := range tok {
 		if r < '0' || r > '9' {
@@ -1166,10 +1176,10 @@ func validateNewToken(tok, current string) error {
 		}
 	}
 	if digits {
-		return fmt.Errorf("新令牌不能是纯数字")
+		return "新令牌是纯数字，容易被暴力枚举（不影响使用，建议混入字母）"
 	}
 	lower := strings.ToLower(tok)
-	// 去掉数字后再看「字母部分」：password1234567890 这类也算弱令牌。
+	// 去掉数字后再看「字母部分」：password1234567890 这类也算常见弱值。
 	letters := strings.Map(func(r rune) rune {
 		if r >= '0' && r <= '9' {
 			return -1
@@ -1177,9 +1187,16 @@ func validateNewToken(tok, current string) error {
 		return r
 	}, lower)
 	if weakTokens[lower] || weakTokens[letters] {
-		return fmt.Errorf("新令牌过于常见（弱令牌），请换一个随机值")
+		return "新令牌是常见弱值（不影响使用，建议换随机值）"
 	}
-	return nil
+	seen := map[rune]bool{}
+	for _, r := range lower {
+		seen[r] = true
+	}
+	if len(seen) < 4 {
+		return "新令牌字符种类很少，容易被猜到（不影响使用，建议换随机值）"
+	}
+	return ""
 }
 
 // writeTokenFile 把令牌原子写入令牌文件（0600），失败时保留原文件不动。
@@ -1811,6 +1828,8 @@ func handleTokenRotateAPI(w http.ResponseWriter, r *http.Request) {
 		"tokenSource":    "file",
 		"tokenPath":      path,
 		"graceSeconds":   int(rotateGraceOf().Seconds()),
+		// 强度只是提示：短令牌/纯数字/常见弱值都能用，不会被拦。
+		"warning": tokenStrength(nextTok),
 	})
 }
 

@@ -326,7 +326,7 @@
         <input id="rotCur" type="password" autocomplete="current-password" placeholder="当前令牌" data-i18n-ph="rotCurPh">
       </div>
       <div class="field">
-        <label for="rotNew" data-i18n="rotNewLabel">新令牌（留空 = 自动生成 32 位）</label>
+        <label for="rotNew" data-i18n="rotNewLabel">新令牌（留空 = 自动生成 32 位；短令牌也能用，只是更易被猜中）</label>
         <input id="rotNew" type="text" autocomplete="off" spellcheck="false" placeholder="留空自动生成" data-i18n-ph="rotNewPh">
       </div>
       <div class="res" id="rotRes"></div>
@@ -508,11 +508,12 @@ const I18N = {
     rotTitle: '轮换访问令牌',
     rotCurLabel: '当前令牌（二次确认）',
     rotCurPh: '当前令牌',
-    rotNewLabel: '新令牌（留空 = 自动生成 32 位）',
+    rotNewLabel: '新令牌（留空 = 自动生成 32 位；短令牌也能用，只是更易被猜中）',
     rotNewPh: '留空自动生成',
     rotBtn: '轮换令牌',
     rotBusy: '轮换中…',
     rotOk: '已轮换：新令牌已写入令牌文件，旧令牌 {n} 秒内仍可用',
+    rotWarn: '⚠ {msg}',
     rotNeedCur: '请先输入当前令牌',
     rotCopy: '复制新令牌',
     rotOnceWarn: '⚠ 新令牌只显示这一次，请立刻保存。',
@@ -677,11 +678,12 @@ const I18N = {
     rotTitle: 'Rotate access token',
     rotCurLabel: 'Current token (re-authentication)',
     rotCurPh: 'Current token',
-    rotNewLabel: 'New token (empty = auto-generated 32 chars)',
+    rotNewLabel: 'New token (empty = auto-generated 32 chars; short tokens work but are easier to guess)',
     rotNewPh: 'Leave empty to auto-generate',
     rotBtn: 'Rotate token',
     rotBusy: 'Rotating…',
     rotOk: 'Rotated: the new token is saved; the old one stays valid for {n} seconds',
+    rotWarn: '⚠ {msg}',
     rotNeedCur: 'Enter the current token first',
     rotCopy: 'Copy new token',
     rotOnceWarn: '⚠ This token is shown only once — save it now.',
@@ -1705,7 +1707,8 @@ async function rotateToken(){
     $('#rotVal').textContent = r.token || '';
     $('#rotOnce').hidden = false;
     $('#rotRes').className = 'res ok';
-    $('#rotRes').textContent = t('rotOk', {n: r.graceSeconds});
+    // 强度提示来自后端（短令牌/纯数字/常见弱值都不拦截，只提醒）
+    $('#rotRes').textContent = t('rotOk', {n: r.graceSeconds}) + (r.warning ? '　' + t('rotWarn', {msg: r.warning}) : '');
     // 当前浏览器已被后端换发新会话 Cookie，这里只刷新会话状态，不跳转、不重登。
     try { SESSION = await api('/api/session'); } catch(e){}
     fillTokenMeta();
