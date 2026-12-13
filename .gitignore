@@ -6,6 +6,8 @@
 # 本地/内部文档（维护者自用，不入库、不推送）
 /CHANGELOG.md
 /docs/BACKLOG.md
+# 与 docs/brand 重复的小图标（本地保留即可）
+/docs/images/icon-*.png
 
 # 本地配置/密钥
 .env
