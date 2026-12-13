@@ -47,7 +47,7 @@ var (
 var (
 	repoURL     = "https://github.com/db-root/qbitfm"
 	docsURL     = "" // 默认 repoURL + "#readme"
-	releasesURL = "" // 默认 repoURL + "/tags"：发布记录，每个版本在这里留说明
+	releasesURL = "" // 默认 repoURL + "/releases"：发布记录，直接看每版完整说明
 	issuesURL   = "" // 默认 repoURL + "/issues"
 	blogURL     = "https://elisky.cn"
 )
@@ -76,7 +76,7 @@ func footerLinks() map[string]string {
 	return map[string]string{
 		"repo":     base,
 		"docs":     or(docsURL, "#readme"),
-		"releases": or(releasesURL, "/tags"),
+		"releases": or(releasesURL, "/releases"),
 		"issues":   or(issuesURL, "/issues"),
 		"blog":     strings.TrimSpace(blogURL),
 	}

@@ -24,8 +24,9 @@ services:
     network_mode: host
 
     volumes:
-      # 必须与 qBittorrent 的保存路径完全一致；只读即可
-      - /vol2/1000/qbit:/vol2/1000/qbit:ro
+      # 推荐挂整个存储卷（只读）：qBittorrent 报什么绝对路径，容器里都对得上
+      # 只挂单个下载目录也行，但必须与 qbit 里显示的路径完全一致
+      - /vol2:/vol2:ro
       # 配置文件 + 令牌文件都在这（首次启动自动生成）。想用界面改配置就必须可写：
       # 不挂 → 界面只读、只能测试连接，配置目录不可写时令牌只存在内存里（重启会变）。
       - ./config:/config

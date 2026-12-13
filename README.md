@@ -202,7 +202,9 @@ services:
     restart: unless-stopped
     network_mode: host          # 直接访问宿主机上的 qBittorrent WebUI
     volumes:
-      - /vol2/1000/qbit:/vol2/1000/qbit:ro   # 必须与 qBittorrent 的保存路径一致
+      # 推荐挂整个存储卷（只读）：qBittorrent 报什么绝对路径，容器里都对得上
+      # 只挂单个下载目录也行，但必须与 qbit 里显示的路径一字不差
+      - /vol2:/vol2:ro
       - ./config:/config                     # 配置文件 + 令牌文件都在这里（首次启动自动生成）
 ```
 
@@ -223,6 +225,8 @@ docker exec qbitfm /qbitfm -print-token
 > 容器内默认用 `-config /config/qbitfm.json`（镜像 ENTRYPOINT 已带上），监听地址写在配置文件的 `listen` 里（首次生成的默认值是 `0.0.0.0:18099`，容器内可直接访问）。
 
 > **挂载路径必须和 qBittorrent 里的保存路径一致**。qbit 里是 `/vol2/1000/qbit/...`，容器里就必须能看到同一个绝对路径，否则所有种子都会误判成「整包缺失」。
+>
+> 所以最省事的做法是**挂父目录**（`- /vol2:/vol2:ro`）：qbit 里有几个下载目录都能覆盖，不用逐个加。只挂 `/vol2/1000/qbit` 的话，qbit 里存在别处的种子（比如 `/vol2/1000/downloads`）就会被误判。
 
 如果容器内路径与 qbit 报告的不一致（例如想挂到 `/data`），用配置文件里的 `pathMap` 转换：
 
