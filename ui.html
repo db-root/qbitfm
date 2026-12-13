@@ -196,6 +196,14 @@
   .cfg .res{font-size:12px;margin-top:10px;min-height:18px;color:var(--dim);line-height:1.6;word-break:break-word}
   .cfg .res.ok{color:var(--res-ok)}
   .cfg .res.bad{color:var(--res-bad)}
+  /* 登录框与令牌轮换：只复用颜色变量，不引入新的视觉风格 */
+  #tkRes{font-size:12px;margin-top:8px;min-height:16px;color:var(--res-bad);line-height:1.6}
+  .rotbox{margin-top:12px;padding:11px;border:1px solid var(--line);border-radius:8px}
+  .rotbox h4{margin:0 0 9px;font-size:13px;font-weight:600}
+  .rotbox .res{margin-top:6px}
+  .rotbox .once{margin-top:9px;padding:8px 10px;border:1px solid var(--tip-bd);background:var(--tip-bg);color:var(--tip-fg);border-radius:8px;font-size:12px;line-height:1.6}
+  .rotbox code{display:block;margin:7px 0;padding:7px 8px;background:var(--code-bg);border:1px solid var(--code-bd);border-radius:6px;color:var(--code-fg);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;word-break:break-all}
+  .rotbox .mActions{margin-top:9px}
   .cfg .chkline{display:flex;gap:7px;align-items:center;font-size:12px;color:var(--dim);margin-top:7px;cursor:pointer}
   .cfg .chkline input{accent-color:var(--accent)}
 </style>
@@ -214,6 +222,7 @@
     <button id="langBtn" class="iconbtn" title="切换界面语言" data-i18n-title="langToggle"><span id="langLabel">EN</span></button>
     <button id="cfgBtn" title="查看 / 修改 qBittorrent 连接信息" data-i18n-title="cfgBtnTitle" data-i18n="btnSettings">设置</button>
     <button id="refresh" class="primary" data-i18n="btnRefresh">刷新</button>
+    <button id="logoutBtn" title="退出登录" data-i18n-title="logoutTitle" data-i18n="btnLogout" hidden>退出</button>
   </div>
 </header>
 <main>
@@ -263,10 +272,12 @@
 <div id="tokenbox" class="modal-bg" hidden>
   <div class="modal" style="max-width:460px">
     <h3 data-i18n="tokenTitle">需要访问令牌</h3>
-    <div class="body" data-i18n-html="tokenBody">这个页面受 token 保护。请粘贴启动时配置的 <code>TOKEN</code>（容器里通常是 <code>.env</code> 中的值）。</div>
-    <input id="tk" class="tkinput" type="text" placeholder="粘贴 token" data-i18n-ph="tokenPh">
+    <div class="body" data-i18n-html="tokenBody">这个页面受访问令牌保护。令牌只在登录时提交一次，之后由 HttpOnly 会话 Cookie 承载，地址栏里不会再出现令牌。</div>
+    <input id="tk" class="tkinput" type="password" placeholder="粘贴访问令牌" data-i18n-ph="tokenPh" autocomplete="current-password">
+    <div class="dim" id="tkHint" style="margin-top:9px;font-size:12px;line-height:1.7"></div>
+    <div id="tkRes"></div>
     <div class="mActions">
-      <button id="tkOk" class="primary" data-i18n="tokenOk">保存并刷新</button>
+      <button id="tkOk" class="primary" data-i18n="tokenOk">登录</button>
     </div>
   </div>
 </div>
@@ -304,8 +315,31 @@
     </div>
     <div class="meta">
       <span data-i18n="cfgMetaSource">配置来源：</span><b id="cfgSource">-</b> · <span data-i18n="cfgMetaPath">配置文件：</span><b id="cfgPath">-</b><br>
-      <span data-i18n="cfgMetaToken">访问令牌（TOKEN）：</span><b id="cfgToken">-</b> <span class="dim" data-i18n="cfgMetaTokenNote">（只能通过环境变量修改，界面不提供）</span>
+      <span data-i18n="cfgMetaToken">访问令牌：</span><b id="cfgToken">-</b> <span class="dim" data-i18n="cfgMetaTokenNote">（来源见下）</span><br>
+      <span data-i18n="cfgMetaTokenSrc">令牌来源：</span><b id="cfgTokenSrc">-</b>
+      <div class="dim" id="cfgTokenPath"></div>
     </div>
+    <div class="rotbox" id="rotBox" hidden>
+      <h4 data-i18n="rotTitle">轮换访问令牌</h4>
+      <div class="field">
+        <label for="rotCur" data-i18n="rotCurLabel">当前令牌（二次确认）</label>
+        <input id="rotCur" type="password" autocomplete="current-password" placeholder="当前令牌" data-i18n-ph="rotCurPh">
+      </div>
+      <div class="field">
+        <label for="rotNew" data-i18n="rotNewLabel">新令牌（留空 = 自动生成 32 位）</label>
+        <input id="rotNew" type="text" autocomplete="off" spellcheck="false" placeholder="留空自动生成" data-i18n-ph="rotNewPh">
+      </div>
+      <div class="res" id="rotRes"></div>
+      <div id="rotOnce" class="once" hidden>
+        <div data-i18n="rotOnceWarn">⚠ 新令牌只显示这一次，请立刻保存。</div>
+        <code id="rotVal"></code>
+        <button id="rotCopy" data-i18n="rotCopy">复制新令牌</button>
+      </div>
+      <div class="mActions">
+        <button id="rotBtn" class="primary" data-i18n="rotBtn">轮换令牌</button>
+      </div>
+    </div>
+    <div class="ro" id="rotRO"></div>
     <div class="ro" id="cfgRO"></div>
     <div class="res" id="cfgRes"></div>
     <div class="mActions">
@@ -317,9 +351,12 @@
 </div>
 <div id="toast"></div>
 <script>
-const TOKEN = new URLSearchParams(location.search).get('token') || localStorage.getItem('qbitAuditToken') || '';
-if (TOKEN) localStorage.setItem('qbitAuditToken', TOKEN);
-const qs = TOKEN ? ('?token=' + encodeURIComponent(TOKEN)) : '';
+// ================= 鉴权：会话 Cookie（页面永不保存令牌） =================
+// 令牌只在登录时 POST 一次，之后由 HttpOnly 会话 Cookie 承载：
+// 地址栏、history、localStorage 里都不会再出现令牌。
+const CSRF_HEADER = 'X-Requested-With';
+const CSRF_VALUE = 'qbitfm';
+let SESSION = { authed: false, canRotate: false };
 
 // ================= 明暗主题 + 中英文（i18n） =================
 // 主题：所有颜色都在 CSS 变量里，JS 只改 <html data-theme>，绝不逐个改 style。
@@ -440,9 +477,17 @@ const I18N = {
     toastOpFail: '操作失败：{msg}',
     toastNoZombie: '没有整包缺失的种子',
     tokenTitle: '需要访问令牌',
-    tokenBody: '这个页面受 token 保护。请粘贴启动时配置的 <code>TOKEN</code>（容器里通常是 <code>.env</code> 中的值）。',
-    tokenPh: '粘贴 token',
-    tokenOk: '保存并刷新',
+    tokenBody: '这个页面受访问令牌保护。令牌只在登录时提交一次，之后由 HttpOnly 会话 Cookie 承载，地址栏里不会再出现令牌。令牌见启动日志或令牌文件（配置目录下的 <code>token</code>）。',
+    tokenPh: '粘贴访问令牌',
+    tokenOk: '登录',
+    loginNeeded: '请先登录',
+    loginHintFile: '令牌保存在 {path}（权限 0600）；首次安装自动生成的令牌也会打印在启动日志里。',
+    loginHintEnv: '令牌由部署时设置的 TOKEN 环境变量提供，请向部署者索取。',
+    loginHintTemp: '令牌未能写入磁盘，只存在于本次启动日志里，重启后会变化。',
+    loginHintNone: '当前没有可用的访问令牌（鉴权未启用）。',
+    loginHintPathUnknown: '配置目录下的 token 文件',
+    btnLogout: '退出',
+    logoutTitle: '退出登录（清除本浏览器的会话）',
     cfgTitle: 'qBittorrent 连接设置',
     cfgUrlLabel: 'qBittorrent 地址',
     cfgUserLabel: '用户名（留空 = 按 IP 白名单免登录）',
@@ -452,8 +497,26 @@ const I18N = {
     cfgClearLabel: '清空密码并改用 IP 白名单（用户名一并清空）',
     cfgMetaSource: '配置来源：',
     cfgMetaPath: '配置文件：',
-    cfgMetaToken: '访问令牌（TOKEN）：',
-    cfgMetaTokenNote: '（只能通过环境变量修改，界面不提供）',
+    cfgMetaToken: '访问令牌：',
+    cfgMetaTokenNote: '（来源见下）',
+    cfgMetaTokenSrc: '令牌来源：',
+    tokenSrcEnv: 'TOKEN 环境变量（界面只读，不可在此修改）',
+    tokenSrcFile: '令牌文件（可在下方轮换）',
+    tokenSrcTemp: '临时令牌（未能落盘，重启后会变，无法轮换）',
+    tokenSrcNone: '未启用（令牌生成失败）',
+    tokenPath: '令牌文件：{path}',
+    rotTitle: '轮换访问令牌',
+    rotCurLabel: '当前令牌（二次确认）',
+    rotCurPh: '当前令牌',
+    rotNewLabel: '新令牌（留空 = 自动生成 32 位）',
+    rotNewPh: '留空自动生成',
+    rotBtn: '轮换令牌',
+    rotBusy: '轮换中…',
+    rotOk: '已轮换：新令牌已写入令牌文件，旧令牌 {n} 秒内仍可用',
+    rotNeedCur: '请先输入当前令牌',
+    rotCopy: '复制新令牌',
+    rotOnceWarn: '⚠ 新令牌只显示这一次，请立刻保存。',
+    rotBlocked: '当前令牌来源不允许在界面轮换。',
     cfgClose: '关闭',
     cfgTest: '测试连接',
     cfgSave: '保存',
@@ -583,9 +646,17 @@ const I18N = {
     toastOpFail: 'Operation failed: {msg}',
     toastNoZombie: 'No fully-missing torrents',
     tokenTitle: 'Access token required',
-    tokenBody: 'This page is protected by a token. Paste the <code>TOKEN</code> configured at startup (usually the value in <code>.env</code> inside the container).',
-    tokenPh: 'Paste token',
-    tokenOk: 'Save and reload',
+    tokenBody: 'This page is protected by an access token. The token is submitted once at sign-in; afterwards an HttpOnly session cookie is used, so the token never appears in the address bar.',
+    tokenPh: 'Paste access token',
+    tokenOk: 'Sign in',
+    loginNeeded: 'Please sign in first',
+    loginHintFile: 'The token is stored in {path} (mode 0600); a token generated on first run is also printed in the startup log.',
+    loginHintEnv: 'The token comes from the TOKEN environment variable set at deploy time — ask whoever deployed it.',
+    loginHintTemp: 'The token could not be persisted and only exists in this run\'s log; it changes after a restart.',
+    loginHintNone: 'No access token is available (authentication is disabled).',
+    loginHintPathUnknown: 'the token file in the config directory',
+    btnLogout: 'Sign out',
+    logoutTitle: 'Sign out (clears this browser session)',
     cfgTitle: 'qBittorrent connection',
     cfgUrlLabel: 'qBittorrent address',
     cfgUserLabel: 'Username (empty = rely on IP whitelist)',
@@ -595,8 +666,26 @@ const I18N = {
     cfgClearLabel: 'Clear password and use the IP whitelist (username is cleared too)',
     cfgMetaSource: 'Config source: ',
     cfgMetaPath: 'Config file: ',
-    cfgMetaToken: 'Access token (TOKEN): ',
-    cfgMetaTokenNote: '(env var only, not editable here)',
+    cfgMetaToken: 'Access token: ',
+    cfgMetaTokenNote: '(source below)',
+    cfgMetaTokenSrc: 'Token source: ',
+    tokenSrcEnv: 'TOKEN environment variable (read-only here)',
+    tokenSrcFile: 'token file (rotatable below)',
+    tokenSrcTemp: 'temporary token (not persisted, changes on restart, not rotatable)',
+    tokenSrcNone: 'disabled (token generation failed)',
+    tokenPath: 'Token file: {path}',
+    rotTitle: 'Rotate access token',
+    rotCurLabel: 'Current token (re-authentication)',
+    rotCurPh: 'Current token',
+    rotNewLabel: 'New token (empty = auto-generated 32 chars)',
+    rotNewPh: 'Leave empty to auto-generate',
+    rotBtn: 'Rotate token',
+    rotBusy: 'Rotating…',
+    rotOk: 'Rotated: the new token is saved; the old one stays valid for {n} seconds',
+    rotNeedCur: 'Enter the current token first',
+    rotCopy: 'Copy new token',
+    rotOnceWarn: '⚠ This token is shown only once — save it now.',
+    rotBlocked: 'The current token source cannot be rotated in the UI.',
     cfgClose: 'Close',
     cfgTest: 'Test connection',
     cfgSave: 'Save',
@@ -680,13 +769,98 @@ const fmt = b => { if(b==null) return '-'; const u=['B','KB','MB','GB','TB']; le
 function toast(msg, bad){ const d=document.createElement('div'); d.className='t'+(bad?' bad':''); d.textContent=msg; $('#toast').appendChild(d); setTimeout(()=>d.remove(), 5000); }
 
 async function api(path, opts){
-  const sep = path.includes('?') ? '&' : '?';
-  const url = path + (TOKEN ? (sep + 'token=' + encodeURIComponent(TOKEN)) : '');
-  const r = await fetch(url, opts);
+  opts = opts || {};
+  const method = (opts.method || 'GET').toUpperCase();
+  const headers = Object.assign({}, opts.headers || {});
+  // CSRF：会话 Cookie 的写操作必须带这个自定义头（跨站表单伪造不了）
+  if(method !== 'GET' && method !== 'HEAD') headers[CSRF_HEADER] = CSRF_VALUE;
+  const r = await fetch(path, Object.assign({}, opts, {method, headers, credentials:'same-origin'}));
   const txt = await r.text();
   let j = null; try { j = JSON.parse(txt); } catch(e) {}
-  if(!r.ok) throw new Error((j && (j.error || j.message)) || txt || ('HTTP ' + r.status));
+  if(!r.ok){
+    const err = new Error((j && (j.error || j.message)) || txt || ('HTTP ' + r.status));
+    err.status = r.status;
+    err.code = (j && j.code) || '';
+    throw err;
+  }
   return j;
+}
+
+// ---------------- 登录 / 会话状态 ----------------
+// 登录框里告诉用户「令牌去哪儿找」——路径来自 /api/session（不硬编码 /config），
+// FPK 形态下就是 /var/apps/qbitfm/etc/token（etc → @appconf），Docker 下是 /config/token。
+function tokenHintText(){
+  const s = SESSION || {};
+  switch(s.tokenSource){
+    case 'file': return t('loginHintFile', {path: s.tokenPath || t('loginHintPathUnknown')});
+    case 'env': return t('loginHintEnv');
+    case 'temp': return t('loginHintTemp');
+    default: return t('loginHintNone');
+  }
+}
+
+function showLogin(msg){
+  $('#err').style.display = 'none';
+  $('#tokenbox').hidden = false;
+  const res = $('#tkRes');
+  if(res) res.textContent = msg || '';
+  const hint = $('#tkHint');
+  if(hint) hint.textContent = tokenHintText();
+  setTimeout(()=>$('#tk').focus(), 50);
+}
+
+function updateAuthUI(){
+  // 只有已登录才显示「退出」；令牌管理面板按来源决定是否出现。
+  $('#logoutBtn').hidden = !(SESSION && SESSION.authed);
+}
+
+async function doLogin(tok){
+  const r = await api('/api/login', {
+    method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({token: tok})
+  });
+  SESSION = Object.assign({authed:true}, r || {});
+  $('#tokenbox').hidden = true;
+  $('#tk').value = '';
+  $('#tkRes').textContent = '';
+  updateAuthUI();
+  return r;
+}
+
+// 地址栏/历史里绝不留下令牌：
+//   * ?token= 由后端 302 清洗（服务端 handleRoot）；
+//   * #token= 在这里读取后立刻 replaceState 抹掉，再用 POST /api/login 换会话；
+//   * 旧版本曾把令牌写进 localStorage，这里只做一次性迁移并立即删除。
+async function bootAuth(){
+  let tok = '';
+  const rawHash = location.hash || '';
+  if(rawHash.length > 1){
+    const hp = new URLSearchParams(rawHash.slice(1));
+    if(hp.has('token')){
+      tok = (hp.get('token') || '').trim();
+      hp.delete('token');
+      const rest = hp.toString();
+      history.replaceState(null, '', location.pathname + location.search + (rest ? '#' + rest : ''));
+    }
+  }
+  if(!tok){
+    try{
+      const legacy = localStorage.getItem('qbitAuditToken') || '';
+      if(legacy){ tok = legacy.trim(); localStorage.removeItem('qbitAuditToken'); }
+    }catch(e){}
+  }
+  let loginErr = '';
+  if(tok){
+    try { await doLogin(tok); }
+    catch(e){ loginErr = e.message; }
+  }
+  try { SESSION = await api('/api/session'); }
+  catch(e){ SESSION = {authed:false}; }
+  updateAuthUI();
+  if(!SESSION.authed){ showLogin(loginErr); return; }
+  // 支持 #settings 直达（便于收藏 / 运维发链接 / 截图验证），登录后才打开
+  if(location.hash === '#settings') setTimeout(() => $('#cfgBtn').click(), 400);
 }
 
 async function load(force, silent){
@@ -705,10 +879,8 @@ async function load(force, silent){
       startCheckingPoll();
     }
   } catch(e) {
-    if(/token|403/i.test(e.message)){
-      $('#err').style.display='none';
-      $('#tokenbox').hidden = false;
-      setTimeout(()=>$('#tk').focus(), 50);
+    if(e.status === 403 || e.status === 401 || e.status === 429 || /token|403/i.test(e.message || '')){
+      showLogin(e.status === 429 ? e.message : '');
     } else {
       // 注意：e.message 可能来自后端的错误体（中文），这里原样展示、不翻译——后端 i18n 才能给出正确的本地化文案
       $('#err').style.display='block'; $('#err').textContent = t('reqFailed', {msg: e.message});
@@ -1381,13 +1553,30 @@ async function act(kind, hashes){
 }
 
 $('#refresh').onclick = () => load(true);
-$('#tkOk').onclick = () => {
+$('#tkOk').onclick = async () => {
   const v = $('#tk').value.trim();
   if(!v) return;
-  localStorage.setItem('qbitAuditToken', v);
-  const u = new URL(location.href); u.searchParams.set('token', v); location.href = u.toString();
+  $('#tkOk').disabled = true;
+  $('#tkRes').textContent = '';
+  try{
+    await doLogin(v);
+    await load();
+  }catch(e){
+    $('#tkRes').textContent = e.message; // 后端错误原文（令牌无效 / 尝试过于频繁）
+  }finally{
+    $('#tkOk').disabled = false;
+  }
 };
 $('#tk').addEventListener('keydown', e => { if(e.key === 'Enter') $('#tkOk').click(); });
+$('#logoutBtn').onclick = async () => {
+  try { await api('/api/logout', {method:'POST'}); } catch(e){}
+  REP = null; SEL.clear();
+  $('#rows').innerHTML = '<tr><td colspan="7" class="dim">' + escapeHtml(t('loginNeeded')) + '</td></tr>';
+  // 重新取一次会话状态：登出后仍要能按来源告诉用户「令牌去哪儿找」
+  try { SESSION = await api('/api/session'); } catch(e){ SESSION = {authed:false}; }
+  updateAuthUI();
+  showLogin('');
+};
 $('#q').addEventListener('input', e => { Q = e.target.value; render(); });
 $('#q').addEventListener('keydown', e => { if(e.key === 'Escape'){ Q=''; e.target.value=''; render(); } });
 document.querySelectorAll('.chip').forEach(c => c.onclick = () => {
@@ -1442,6 +1631,8 @@ async function openCfg(){
   let failed = false;
   try {
     CFG = await api('/api/config');
+    // 令牌来源/是否可轮换以 /api/session 为准（config 接口不返回令牌细节）
+    try { SESSION = await api('/api/session'); } catch(e){}
     fillCfg(CFG);
     cfgRes('');
   } catch(e) {
@@ -1463,6 +1654,7 @@ function fillCfg(c){
   $('#cfgSource').textContent = c.source === 'file' ? t('cfgSourceFile') : t('cfgSourceEnv');
   $('#cfgPath').textContent = c.configPath || '-';
   $('#cfgToken').textContent = c.tokenEnabled ? t('cfgTokenOn') : t('cfgTokenOff');
+  fillTokenMeta();
   const ro = !c.canWrite;
   ['#cfgUrl', '#cfgUser', '#cfgPass', '#cfgClear'].forEach(s => { $(s).disabled = ro; });
   $('#cfgSave').disabled = ro;
@@ -1471,6 +1663,60 @@ function fillCfg(c){
   $('#cfgRO').textContent = ro
     ? t('cfgRO', {reason: c.readonlyReason || t('cfgROFallback')})
     : '';
+}
+
+function tokenSourceLabel(){
+  switch((SESSION && SESSION.tokenSource) || 'none'){
+    case 'env': return t('tokenSrcEnv');
+    case 'file': return t('tokenSrcFile');
+    case 'temp': return t('tokenSrcTemp');
+    default: return t('tokenSrcNone');
+  }
+}
+
+// 令牌来源 + 轮换面板：env 来源只读，文案必须说清「由 TOKEN 环境变量提供，界面不可修改」。
+function fillTokenMeta(){
+  $('#cfgTokenSrc').textContent = tokenSourceLabel();
+  $('#cfgTokenPath').textContent = (SESSION && SESSION.tokenPath) ? t('tokenPath', {path: SESSION.tokenPath}) : '';
+  const can = !!(SESSION && SESSION.canRotate);
+  $('#rotBox').hidden = !can;
+  $('#rotRO').style.display = can ? 'none' : 'block';
+  $('#rotRO').textContent = can ? '' : ((SESSION && SESSION.rotateBlockedReason) || t('rotBlocked'));
+  if(!can){ $('#rotOnce').hidden = true; $('#rotRes').textContent = ''; }
+}
+
+async function rotateToken(){
+  const cur = $('#rotCur').value;
+  const next = $('#rotNew').value.trim();
+  if(!cur){ $('#rotRes').className = 'res bad'; $('#rotRes').textContent = t('rotNeedCur'); return; }
+  $('#rotBtn').disabled = true;
+  // 每次轮换都先清掉上一次的明文，避免旧值被误当成新令牌
+  $('#rotOnce').hidden = true;
+  $('#rotVal').textContent = '';
+  $('#rotRes').className = 'res';
+  $('#rotRes').textContent = t('rotBusy');
+  try{
+    const r = await api('/api/token/rotate', {
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({currentToken: cur, newToken: next})
+    });
+    $('#rotCur').value = ''; $('#rotNew').value = '';
+    $('#rotVal').textContent = r.token || '';
+    $('#rotOnce').hidden = false;
+    $('#rotRes').className = 'res ok';
+    $('#rotRes').textContent = t('rotOk', {n: r.graceSeconds});
+    // 当前浏览器已被后端换发新会话 Cookie，这里只刷新会话状态，不跳转、不重登。
+    try { SESSION = await api('/api/session'); } catch(e){}
+    fillTokenMeta();
+  }catch(e){
+    // 如实展示后端错误：re-auth 失败 / 弱令牌 / 磁盘不可写
+    $('#rotRes').className = 'res bad';
+    $('#rotRes').textContent = e.message;
+    $('#rotOnce').hidden = true;
+  }finally{
+    $('#rotBtn').disabled = false;
+  }
 }
 
 function cfgPayload(){
@@ -1542,6 +1788,17 @@ $('#cfgBtn').onclick = openCfg;
 $('#cfgCancel').onclick = cfgClose;
 $('#cfgTest').onclick = cfgTest;
 $('#cfgSave').onclick = cfgSave;
+$('#rotBtn').onclick = rotateToken;
+$('#rotCopy').onclick = () => {
+  const v = ($('#rotVal').textContent || '').trim();
+  if(!v) return;
+  if(navigator.clipboard && navigator.clipboard.writeText){
+    navigator.clipboard.writeText(v).then(() => toast(t('toastCopied')), () => toast(t('toastCopyFail'), true));
+  } else {
+    toast(t('toastCopyFail'), true);
+  }
+};
+$('#rotCur').addEventListener('keydown', e => { if(e.key === 'Enter'){ e.preventDefault(); rotateToken(); } });
 $('#cfgModal').onclick = e => { if(e.target.id === 'cfgModal') cfgClose(); };
 ['#cfgUrl', '#cfgUser', '#cfgPass'].forEach(s => $(s).addEventListener('keydown', e => {
   if(e.key === 'Enter'){ e.preventDefault(); cfgTest(); }
@@ -1549,9 +1806,6 @@ $('#cfgModal').onclick = e => { if(e.target.id === 'cfgModal') cfgClose(); };
 document.addEventListener('keydown', e => {
   if(e.key === 'Escape' && !$('#cfgModal').hidden) cfgClose();
 });
-
-// 支持 #settings 直达（便于收藏 / 运维发链接 / 截图验证）：等价于用户点一次「设置」
-if(location.hash === '#settings') setTimeout(() => $('#cfgBtn').click(), 400);
 
 // ---------------- 启动：主题 / 语言 / 首次加载 ----------------
 $('#themeBtn').onclick = () => applyTheme(currentTheme() === 'dark' ? 'light' : 'dark', true);
@@ -1564,7 +1818,8 @@ if(mqLight){
 }
 applyTheme(storedTheme() || systemTheme(), false); // 与 head 内联脚本同一套取值，不会二次闪烁
 setLang(LANG, false);                              // 静态文案 + 表格按已存语言渲染
-load();
+// 先完成鉴权引导（#token= 抹除 / 会话检查），再加载数据
+bootAuth().then(() => load()).catch(() => load());
 
 </script>
 </body>

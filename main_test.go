@@ -97,17 +97,14 @@ func TestResolveTokenEmptyFileRegenerates(t *testing.T) {
 	}
 }
 
-// authOK：有令牌时三种携带方式都认，缺令牌一律拒绝；只有令牌为空才放行（生成失败兜底）。
+// authOK：非浏览器入口只认 X-Token / Bearer；?token= 已改为一次性引导，不再参与接口鉴权。
 func TestAuthOK(t *testing.T) {
 	saved := cfg
 	defer func() { cfg = saved }()
 
 	cfg.token = "abc123"
 	if authOK(httptest.NewRequest(http.MethodGet, "/api/audit", nil)) {
-		t.Fatal("不带令牌应拒绝")
-	}
-	if !authOK(httptest.NewRequest(http.MethodGet, "/api/audit?token=abc123", nil)) {
-		t.Fatal("query 令牌应放行")
+		t.Fatal("不带凭证应拒绝")
 	}
 	req := httptest.NewRequest(http.MethodGet, "/api/audit", nil)
 	req.Header.Set("X-Token", "abc123")
@@ -115,12 +112,24 @@ func TestAuthOK(t *testing.T) {
 		t.Fatal("X-Token 头应放行")
 	}
 	req = httptest.NewRequest(http.MethodGet, "/api/audit", nil)
-	req.AddCookie(&http.Cookie{Name: "token", Value: "abc123"})
+	req.Header.Set("Authorization", "Bearer abc123")
 	if !authOK(req) {
-		t.Fatal("cookie 令牌应放行")
+		t.Fatal("Authorization: Bearer 应放行")
 	}
-	if authOK(httptest.NewRequest(http.MethodGet, "/api/audit?token=wrong", nil)) {
-		t.Fatal("错误令牌应拒绝")
+	req = httptest.NewRequest(http.MethodGet, "/api/audit", nil)
+	req.Header.Set("Authorization", "Bearer wrong")
+	if authOK(req) {
+		t.Fatal("错误的 Bearer 应拒绝")
+	}
+	// 地址栏里的 ?token= 不再被接口接受（只用于 GET / 的一次性引导）。
+	if authOK(httptest.NewRequest(http.MethodGet, "/api/audit?token=abc123", nil)) {
+		t.Fatal("query 令牌不应再放行接口")
+	}
+	// 旧的明文 token Cookie 也已停用：只有签名会话 Cookie 才算数。
+	req = httptest.NewRequest(http.MethodGet, "/api/audit", nil)
+	req.AddCookie(&http.Cookie{Name: "token", Value: "abc123"})
+	if authOK(req) {
+		t.Fatal("明文 token Cookie 不应再放行")
 	}
 
 	cfg.token = ""
