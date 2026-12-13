@@ -310,7 +310,7 @@ Roughly 10 MB (static binary + `ca-certificates`/`tzdata` in an Alpine base).
 
 ## Roadmap
 
-- [x] Recheck / refill button (v0.2.0, see `docs/BACKLOG.md` B-001)
+- [x] Recheck / refill button (v0.2.0)
 - [x] Username/password login for qBittorrent WebUI (`qbitUser`/`qbitPass` in the config file)
 - [ ] Scheduled daily audit + notifications (webhook / Telegram)
 - [ ] Category aggregation view, sorting by size

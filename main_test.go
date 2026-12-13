@@ -397,7 +397,7 @@ func TestWriteConfigFileRoundTrip(t *testing.T) {
 	path := filepath.Join(dir, "sub", "qbitfm.json")
 	doc := configDoc{
 		Listen:         "0.0.0.0:18099",
-		QbitURL:        "http://192.168.1.5:10001",
+		QbitURL:        "http://127.0.0.1:10001",
 		QbitUser:       "admin",
 		QbitPass:       "pw",
 		PathMap:        pathMapJSON{"/vol2/1000/qbit": "/data/qbit"},

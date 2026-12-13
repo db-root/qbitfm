@@ -148,7 +148,7 @@ qbitfm 只通过 **qBittorrent WebUI API** 与 qbit 对话，所以第一步是�
 | 独立容器（bridge 网络） | 容器的出口网段，通常是 Docker 网桥，如 `172.17.0.0/16`、`172.18.0.0/16` |
 | 另一台设备 | 该设备的局域网 IP，如 `192.168.1.0/24`；走 Tailscale 时填 `100.64.0.0/10` |
 
-> **最容易踩的坑**：配置文件里写 `"qbitUrl": "http://127.0.0.1:10001"`，但容器不是 host 网络——容器里的 `127.0.0.1` 是容器自己，请求根本到不了 qbit，白名单里的 `127.0.0.1` 也不会生效。这种组合要么改成 `network_mode: host`，要么把 `qbitUrl` 写成宿主的局域网 / Tailscale IP（如 `http://192.168.1.5:10001`），并把该 IP 段加进白名单。
+> **最容易踩的坑**：配置文件里写 `"qbitUrl": "http://127.0.0.1:10001"`，但容器不是 host 网络——容器里的 `127.0.0.1` 是容器自己，请求根本到不了 qbit，白名单里的 `127.0.0.1` 也不会生效。这种组合要么改成 `network_mode: host`，要么把 `qbitUrl` 写成宿主的局域网 / Tailscale IP（如 `http://<QBIT-IP>:10001`），并把该 IP 段加进白名单。
 
 免登录模式的好处：配置里不存密码，qbit 侧也不用加账号。代价是白名单一改就失效，且默认「同网段即可读」——**只在内网/可信网段这么用**。
 
@@ -309,7 +309,7 @@ go run . -config /tmp/qbitfm-dev.json
    cat > config/qbitfm.json <<'JSON'
    {
      "listen": "0.0.0.0:18099",
-     "qbitUrl": "http://100.80.0.2:10001",
+     "qbitUrl": "http://<QBIT-IP>:10001",
      "qbitUser": "qbitfm",
      "qbitPass": "换成旧 QBIT_PASS 的值",
      "pathMap": {"/vol2/1000/qbit": "/data/qbit"},
@@ -521,15 +521,14 @@ qBittorrent 多数写接口只接受 `application/x-www-form-urlencoded`，传 J
 │   ├── API.md              # 接口契约
 │   ├── DEPLOY.md           # 部署与运维（Docker / systemd / 反代）
 │   └── images/             # 截图
-└── CHANGELOG.md
 ```
 
 ---
 
 ## Roadmap
 
-- [x] **补齐 / 重新校验按钮**（v0.2.0 已实施，见 [docs/BACKLOG.md](docs/BACKLOG.md) B-001）
-- [x] **完整补齐（会真的开始下载）+ 强制校验（只校验不下载）**（v0.5.0 已实施，见 [docs/BACKLOG.md](docs/BACKLOG.md) B-002 / B-003）
+- [x] **补齐 / 重新校验按钮**（v0.2.0 已实施）
+- [x] **完整补齐（会真的开始下载）+ 强制校验（只校验不下载）**（v0.5.0 已实施）
 - [ ] 每日自动巡检 + 异常推送（Webhook / Telegram）
 - [ ] 按目录聚合视图、按体积排序
 - [ ] 导出 CSV / JSON 报告

@@ -3,6 +3,10 @@
 /dist/
 *.exe
 
+# 本地/内部文档（维护者自用，不入库、不推送）
+/CHANGELOG.md
+/docs/BACKLOG.md
+
 # 本地配置/密钥
 .env
 *.local

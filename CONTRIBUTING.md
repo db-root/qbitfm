@@ -94,7 +94,7 @@ refactor: 抽出 path 解析
 
 日常提交**不改版本号**：`main.version` 默认 `dev`，由构建注入；构建与镜像的版本标识统一用 **commit 短哈希或随机串**（例如 `-X main.version=929530e`、镜像 tag `qbitfm:929530e`）。
 
-- 日常改动只写进 `CHANGELOG.md` 的 `## Unreleased` 段，不新增 `0.x.y` 标题
+- 日常改动只写进**本地** `CHANGELOG.md` 的 `## Unreleased` 段（该文件为维护者自用，已在 `.gitignore` 中，不入库），不新增 `0.x.y` 标题
 - 需要 tag 时用 commit 哈希或随机串，不用递增的小版本号
 - **只有正式发布小版本**才把 `Unreleased` 提成带日期的版本号并打正式 tag
 
@@ -104,7 +104,7 @@ refactor: 抽出 path 解析
 # 0) 日常部署不需要 tag：直接按 commit 构建，标识就是短哈希
 go build -trimpath -ldflags "-s -w -X main.version=$(git rev-parse --short HEAD)" -o qbitfm .
 
-# 1) 正式发小版本时：先把 CHANGELOG 的 Unreleased 提成 "x.y.z — YYYY-MM-DD"
+# 1) 正式发小版本时：先把本地 CHANGELOG 的 Unreleased 提成 "x.y.z — YYYY-MM-DD"（CHANGELOG 不入库）
 git tag -a vx.y.z -m "vx.y.z" && git push origin vx.y.z
 # 2) GitHub Actions 自动：
 #    - release.yml：多平台二进制（linux/darwin/windows）+ tar.gz/zip + checksums.txt + Release

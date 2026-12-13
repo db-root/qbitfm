@@ -686,7 +686,7 @@ func TestConfigGetExposesFileFields(t *testing.T) {
 	testEnv(t, "tok-1")
 	connMu.Lock()
 	cfg.addr = "0.0.0.0:18099"
-	cfg.qbit = "http://192.168.1.5:10001"
+	cfg.qbit = "http://127.0.0.1:10001"
 	cfg.user = "admin"
 	cfg.pass = "pw"
 	cfg.pathMap = map[string]string{"/vol2/1000/qbit": "/data/qbit"}
@@ -716,7 +716,7 @@ func TestConfigGetExposesFileFields(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &v); err != nil {
 		t.Fatal(err)
 	}
-	if v.Listen != "0.0.0.0:18099" || v.QbitURL != "http://192.168.1.5:10001" || v.QbitUser != "admin" {
+	if v.Listen != "0.0.0.0:18099" || v.QbitURL != "http://127.0.0.1:10001" || v.QbitUser != "admin" {
 		t.Fatalf("回显字段不对：%+v", v)
 	}
 	if !v.HasPass {
