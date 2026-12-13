@@ -3,12 +3,17 @@ import json, os
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import urlparse, parse_qs
 
+# tags 是 qBittorrent 的原始形态：逗号分隔字符串，没有标签就是空串。
+# 这里刻意覆盖三种情况：3 个标签 / 1 个标签 / 0 个标签，
+# 外加一个「无分类 + 无标签」的种子，用来验证「（未分类）」与「（无标签）」两个特殊项。
 TORRENTS = [
-  {"hash":"aaaa1111","name":"电影A.2024.1080p","state":"stalledUP","progress":1.0,"size":1073741824,"save_path":"/vol2/1000/qbit/电影","category":"电影","content_path":"/vol2/1000/qbit/电影/电影A.2024.1080p/a.mp4"},
-  {"hash":"bbbb2222","name":"僵尸大包.2023","state":"stalledUP","progress":1.0,"size":5368709120,"save_path":"/vol2/1000/qbit/电影","category":"电影","content_path":"/vol2/1000/qbit/电影/僵尸大包.2023/b.mp4"},
+  {"hash":"aaaa1111","name":"电影A.2024.1080p","state":"stalledUP","progress":1.0,"size":1073741824,"save_path":"/vol2/1000/qbit/电影","category":"电影","tags":"PT, 保种, 4K","content_path":"/vol2/1000/qbit/电影/电影A.2024.1080p/a.mp4"},
+  {"hash":"bbbb2222","name":"僵尸大包.2023","state":"stalledUP","progress":1.0,"size":5368709120,"save_path":"/vol2/1000/qbit/电影","category":"电影","tags":"PT","content_path":"/vol2/1000/qbit/电影/僵尸大包.2023/b.mp4"},
   # 已下完的整季包，但少了一集：progress=1 且部分文件缺失 => severity=partial（B-001 的主要场景）
-  {"hash":"cccc3333","name":"缺一集.2025.S01","state":"stalledUP","progress":1.0,"size":2147483648,"save_path":"/vol2/1000/qbit/电视剧","category":"电视剧","content_path":"/vol2/1000/qbit/电视剧/缺一集.2025.S01"},
-  {"hash":"dddd4444","name":"正常剧.E01","state":"stalledUP","progress":1.0,"size":734003200,"save_path":"/vol2/1000/qbit/电视剧","category":"电视剧","content_path":"/vol2/1000/qbit/电视剧/正常剧.E01/x.mp4"},
+  {"hash":"cccc3333","name":"缺一集.2025.S01","state":"stalledUP","progress":1.0,"size":2147483648,"save_path":"/vol2/1000/qbit/电视剧","category":"电视剧","tags":"","content_path":"/vol2/1000/qbit/电视剧/缺一集.2025.S01"},
+  {"hash":"dddd4444","name":"正常剧.E01","state":"stalledUP","progress":1.0,"size":734003200,"save_path":"/vol2/1000/qbit/电视剧","category":"电视剧","tags":"保种","content_path":"/vol2/1000/qbit/电视剧/正常剧.E01/x.mp4"},
+  # 无分类 + 无标签：验证「（未分类）」「（无标签）」筛选（老 qbit 4.x 不返回 tags 字段时也是空标签）
+  {"hash":"eeee5555","name":"散装种子.2026","state":"stalledUP","progress":1.0,"size":104857600,"save_path":"/vol2/1000/qbit/其他","category":"","tags":"","content_path":"/vol2/1000/qbit/其他/散装种子.2026/e.mp4"},
 ]
 # priority: 0 = 不下载，1 = 普通（与真实 qBittorrent 的 /torrents/files 字段一致）。
 # cccc3333 的第 3 个文件预置 priority=0：验证巡检的 disabledCount 与「补齐会把优先级恢复成 1」。
@@ -19,6 +24,7 @@ FILES = {
              {"name":"缺一集.2025.S01/e2.mkv","size":734003200,"progress":1.0,"priority":1},
              {"name":"缺一集.2025.S01/e3.mkv","size":679477248,"progress":1.0,"priority":0}],
  "dddd4444":[{"name":"正常剧.E01/x.mp4","size":734003200,"progress":1.0,"priority":1}],
+ "eeee5555":[{"name":"散装种子.2026/e.mp4","size":104857600,"progress":1.0,"priority":1}],
 }
 # 可选：模拟「账号密码登录」模式（MOCK_AUTH=1）。
 # 开启后除 /auth/login 外的接口都要求带 SID Cookie，用来验证客户端的登录/重登逻辑。

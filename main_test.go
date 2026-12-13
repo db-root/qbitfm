@@ -465,3 +465,63 @@ func TestDefaultListenAddrContainerAware(t *testing.T) {
 		t.Fatalf("非容器默认监听应为 127.0.0.1:18080，得到 %q", got)
 	}
 }
+
+// parseTags：qBittorrent 的 tags 是逗号分隔字符串，前端要的是数组。
+// 这里的约定：去空白、丢空串、去重、保持 qbit 给的顺序，且永远不返回 nil。
+func TestParseTags(t *testing.T) {
+	cases := []struct {
+		raw  string
+		want []string
+	}{
+		{"", []string{}},                          // 无标签（含 4.x 早期版本不返回字段的情况）
+		{"a,b", []string{"a", "b"}},               // 普通两个
+		{" a , b ,, c ", []string{"a", "b", "c"}}, // 空白、连续逗号、首尾空白都要吃掉
+		{"PT,PT, 保种 ", []string{"PT", "保种"}},      // 去重 + 排序保持首次出现的位置
+		{"   ", []string{}},                       // 只有空白
+		{",,,", []string{}},                       // 只有逗号
+		{"单个", []string{"单个"}},                    // 单个标签
+	}
+	for _, c := range cases {
+		got := parseTags(c.raw)
+		if got == nil {
+			t.Fatalf("parseTags(%q) 返回 nil，必须返回空切片（否则 JSON 里是 null，前端 .length 会炸）", c.raw)
+		}
+		if len(got) != len(c.want) {
+			t.Fatalf("parseTags(%q) = %v，应为 %v", c.raw, got, c.want)
+		}
+		for i := range c.want {
+			if got[i] != c.want[i] {
+				t.Fatalf("parseTags(%q) = %v，应为 %v", c.raw, got, c.want)
+			}
+		}
+	}
+}
+
+// qBittorrent 的 /torrents/info 响应里 tags 的两种情况：有值 / 空串。
+// 用真实形状的 JSON 走解码，保证字段名没写错。
+func TestTorrentTagsJSON(t *testing.T) {
+	raw := `[{"hash":"aaaa1111","name":"a","tags":"PT, 保种"},{"hash":"bbbb2222","name":"b","tags":""},{"hash":"cccc3333","name":"c"}]`
+	var ts []torrent
+	if err := json.Unmarshal([]byte(raw), &ts); err != nil {
+		t.Fatal(err)
+	}
+	if got := parseTags(ts[0].Tags); len(got) != 2 || got[0] != "PT" || got[1] != "保种" {
+		t.Fatalf("有标签的种子解析不对：%v", got)
+	}
+	for _, idx := range []int{1, 2} { // 空串 / 字段缺失
+		if got := parseTags(ts[idx].Tags); got == nil || len(got) != 0 {
+			t.Fatalf("第 %d 个种子的标签应为空切片，得到 %v", idx, got)
+		}
+	}
+}
+
+// item.Tags 序列化必须是 []（不是 null）：前端拿 tags.length 直接算「无标签」。
+func TestItemTagsMarshalEmpty(t *testing.T) {
+	b, err := json.Marshal(item{Tags: parseTags("")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"tags":[]`) {
+		t.Fatalf("空标签应序列化成 \"tags\":[]，得到 %s", string(b))
+	}
+}

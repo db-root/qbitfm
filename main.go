@@ -117,6 +117,10 @@ var cfg config
 // 轮换接口在运行中改写令牌，而每个请求都会并发读取做鉴权。
 var tokenMu sync.RWMutex
 
+// torrent 是 qBittorrent /torrents/info 的元素。
+// Tags 是逗号分隔的标签串（无标签为空串）；qBittorrent 4.x 早期版本不返回该字段，
+// 解码后同样落到空串，统一按「无标签」处理。
+// 列表 + 分类/标签筛选（联动 facet）会用到它。
 type torrent struct {
 	Hash        string  `json:"hash"`
 	Name        string  `json:"name"`
@@ -125,6 +129,7 @@ type torrent struct {
 	Size        int64   `json:"size"`
 	SavePath    string  `json:"save_path"`
 	Category    string  `json:"category"`
+	Tags        string  `json:"tags"`
 	ContentPath string  `json:"content_path"`
 }
 
@@ -143,14 +148,15 @@ type missingFile struct {
 }
 
 type item struct {
-	Hash      string  `json:"hash"`
-	Name      string  `json:"name"`
-	State     string  `json:"state"`
-	Category  string  `json:"category"`
-	Progress  float64 `json:"progress"`
-	Size      int64   `json:"size"`
-	SavePath  string  `json:"savePath"`
-	FileCount int     `json:"fileCount"`
+	Hash      string   `json:"hash"`
+	Name      string   `json:"name"`
+	State     string   `json:"state"`
+	Category  string   `json:"category"`
+	Tags      []string `json:"tags"`
+	Progress  float64  `json:"progress"`
+	Size      int64    `json:"size"`
+	SavePath  string   `json:"savePath"`
+	FileCount int      `json:"fileCount"`
 	// DisabledCount 是 priority == 0（qBittorrent 里被设为「不下载」）的文件数。
 	// 这类文件即使重新校验也不会下载，补齐前必须先把优先级恢复成 1（B-002）。
 	DisabledCount int           `json:"disabledCount"`
@@ -204,6 +210,26 @@ func parseHashes(raw string) ([]string, error) {
 		out = append(out, h)
 	}
 	return out, nil
+}
+
+// parseTags 把 qBittorrent 的 tags 原始串（"a, b"）拆成标签列表：
+// 逐项去空白、丢空串、去重，并保持 qbit 里给的顺序。
+// 返回的切片永远非 nil：无标签时是 []，序列化成 "tags":[]，前端可以直接用 .length。
+func parseTags(raw string) []string {
+	out := make([]string, 0, 4)
+	seen := make(map[string]struct{}, 4)
+	for _, tag := range strings.Split(raw, ",") {
+		tag = strings.TrimSpace(tag)
+		if tag == "" {
+			continue
+		}
+		if _, ok := seen[tag]; ok {
+			continue
+		}
+		seen[tag] = struct{}{}
+		out = append(out, tag)
+	}
+	return out
 }
 
 var (
@@ -485,7 +511,7 @@ func buildReport(ctx context.Context) *report {
 			sem <- struct{}{}
 			defer func() { <-sem }()
 
-			it := item{Hash: t.Hash, Name: t.Name, State: t.State, Category: t.Category,
+			it := item{Hash: t.Hash, Name: t.Name, State: t.State, Category: t.Category, Tags: parseTags(t.Tags),
 				Progress: t.Progress, Size: t.Size, ContentPath: t.ContentPath, SavePath: t.SavePath}
 			var files []torrentFile
 			fctx, cancel := context.WithTimeout(ctx, 15*time.Second)

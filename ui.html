@@ -109,6 +109,31 @@
   .filter{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 12px}
   .chip{padding:5px 10px;border:1px solid var(--line);border-radius:999px;cursor:pointer;font-size:12px;color:var(--dim)}
   .chip.on{color:var(--fg);border-color:var(--accent);background:var(--chip-on-bg)}
+  /* 分类 / 标签 多选下拉：按钮长得像 chip，但用独立类名，避免被状态芯片的「单选互斥」逻辑碰到。
+     面板是浮层，点外面/Esc 关闭；≤520px 由下面的媒体查询改成底部弹层。 */
+  .dd{position:relative;display:inline-flex}
+  .ddbtn{display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border:1px solid var(--line);border-radius:999px;background:none;color:var(--dim);font-size:12px;font-family:inherit;cursor:pointer;line-height:1.4}
+  .ddbtn:hover{color:var(--fg)}
+  .ddbtn.on{color:var(--fg);border-color:var(--accent);background:var(--chip-on-bg)}
+  .ddbtn .n{min-width:16px;padding:0 4px;border-radius:999px;background:var(--accent);color:#fff;font-size:11px;line-height:16px;text-align:center;font-variant-numeric:tabular-nums}
+  .ddcaret{font-size:9px;opacity:.7}
+  .ddpanel{position:absolute;top:calc(100% + 6px);left:0;z-index:40;width:260px;max-height:340px;overflow:auto;background:var(--card);border:1px solid var(--line);border-radius:10px;box-shadow:0 12px 30px rgba(0,0,0,.3);padding:8px}
+  .ddtools{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+  .ddsearch{flex:1;min-width:0;background:var(--input-bg);border:1px solid var(--line);color:var(--fg);border-radius:7px;padding:5px 8px;font-size:12px;outline:none}
+  .ddsearch:focus{border-color:var(--accent)}
+  .ddtools .linkbtn{font-size:12px;white-space:nowrap}
+  .ddopt{display:flex;align-items:center;gap:8px;padding:5px 6px;border-radius:7px;cursor:pointer;font-size:12px;color:var(--fg)}
+  .ddopt:hover{background:var(--chip-on-bg)}
+  .ddopt input{margin:0;flex:none;cursor:pointer}
+  .ddopt .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .ddopt .c{color:var(--dim);font-variant-numeric:tabular-nums;flex:none}
+  .ddempty{padding:8px 6px;font-size:12px;color:var(--dim)}
+  /* 标签列：0 个显示 —；1 个显示 chip；≥2 个显示第一个 chip + 「+N」（悬停/聚焦用 title 列出全部） */
+  td.tags{overflow:hidden}
+  .tagchip{display:inline-block;max-width:calc(100% - 26px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom;padding:1px 7px;border-radius:999px;font-size:11px;border:1px solid var(--line);background:var(--chip-on-bg);cursor:pointer}
+  .tagchip:hover{border-color:var(--accent);color:var(--fg)}
+  .tagmore{margin-left:3px;padding:1px 5px;border-radius:999px;font-size:11px;line-height:16px;border:1px dashed var(--line);color:var(--dim);cursor:help}
+  .tagmore:hover,.tagmore:focus{color:var(--fg);border-color:var(--accent);outline:none}
   /* 列宽可控：table-layout:fixed + <colgroup><col>，外层 .tablewrap 负责横向滚动。
      宽度由 JS(applyCols) 逐列写成 px，表格总宽 = 各列之和（不靠浏览器分配余量），所以列宽精确可控。 */
   /* max-height 让 .tablewrap 成为纵向滚动容器，表头 sticky 才能真正吸顶（否则外层不滚动，sticky 失效） */
@@ -232,7 +257,11 @@
   .foot-links a{color:var(--dim);text-decoration:none;border-bottom:1px solid transparent;padding-bottom:1px}
   .foot-links a:hover,.foot-links a:focus-visible{color:var(--accent);border-bottom-color:var(--accent);outline:none}
   .foot-links .sep{opacity:.45}
-  @media (max-width:520px){ :root{--foot-h:66px} .foot{justify-content:flex-start;gap:6px;padding:9px 22px} }
+  @media (max-width:520px){ :root{--foot-h:66px} .foot{justify-content:flex-start;gap:6px;padding:9px 22px}
+    /* 窄屏筛选条会挤成一堆：分类/标签下拉改成底部弹层（整宽），筛选条本身继续换行 */
+    .ddpanel{position:fixed;left:0;right:0;bottom:0;top:auto;width:auto;max-height:65vh;border-radius:14px 14px 0 0;padding:12px 14px 18px;box-shadow:0 -10px 30px rgba(0,0,0,.4)}
+    .ddopt{padding:9px 6px;font-size:13px}
+  }
 </style>
 </head>
 <body>
@@ -269,6 +298,35 @@
     <span class="chip" data-f="ok" data-i18n="sevOk">完好</span>
     <span class="chip" data-f="incomplete" data-i18n="sevIncomplete">未下完</span>
     <span class="chip" data-f="unknown" data-i18n="sevUnknown">无法判断</span>
+    <!-- 分类 / 标签：多选下拉 + facet 联动（选项与计数随另一维度的选择实时收敛）。
+         按钮上显示已选数量；面板内容由 JS（renderDDPanel）生成。 -->
+    <div class="dd" id="ddCat">
+      <button type="button" class="ddbtn" id="ddCatBtn" aria-haspopup="true" aria-expanded="false" title="按分类筛选（可多选）" data-i18n-title="ddCatTitle">
+        <span data-i18n="filterCat">分类</span><span class="ddcaret" aria-hidden="true">▾</span><span class="n" id="ddCatN" hidden></span>
+      </button>
+      <div class="ddpanel" id="ddCatPanel" hidden>
+        <div class="ddtools">
+          <input class="ddsearch" id="ddCatSearch" type="search" autocomplete="off" placeholder="筛选分类" data-i18n-ph="ddSearchPh" hidden>
+          <button type="button" class="linkbtn" id="ddCatAll" data-i18n="ddAll">全选</button>
+          <button type="button" class="linkbtn" id="ddCatNone" data-i18n="ddNone">清空本组</button>
+        </div>
+        <div id="ddCatList"></div>
+      </div>
+    </div>
+    <div class="dd" id="ddTag">
+      <button type="button" class="ddbtn" id="ddTagBtn" aria-haspopup="true" aria-expanded="false" title="按标签筛选（可多选）" data-i18n-title="ddTagTitle">
+        <span data-i18n="filterTag">标签</span><span class="ddcaret" aria-hidden="true">▾</span><span class="n" id="ddTagN" hidden></span>
+      </button>
+      <div class="ddpanel" id="ddTagPanel" hidden>
+        <div class="ddtools">
+          <input class="ddsearch" id="ddTagSearch" type="search" autocomplete="off" placeholder="筛选标签" data-i18n-ph="ddSearchPh" hidden>
+          <button type="button" class="linkbtn" id="ddTagAll" data-i18n="ddAll">全选</button>
+          <button type="button" class="linkbtn" id="ddTagNone" data-i18n="ddNone">清空本组</button>
+        </div>
+        <div id="ddTagList"></div>
+      </div>
+    </div>
+    <button type="button" class="mini" id="clearFilters" disabled title="清空分类/标签筛选（并清掉本地保存的筛选条件）" data-i18n-title="clearFiltersTitle" data-i18n="clearFilters">清空筛选</button>
     <span class="spacer"></span>
     <button class="danger" id="bulkDelete" data-i18n="bulkDelete">删除全部僵尸种子</button>
   </div>
@@ -279,6 +337,7 @@
       <col data-col="state" style="width:110px">
       <col data-col="name" style="width:420px">
       <col data-col="cat" style="width:96px">
+      <col data-col="tags" style="width:150px">
       <col data-col="size" style="width:104px">
       <col data-col="miss" style="width:200px">
       <col data-col="act" style="width:196px">
@@ -288,11 +347,12 @@
       <th data-col="state" class="sortable" data-sort="state" aria-sort="none" tabindex="0"><span class="lbl" data-i18n="colState">状态</span><span class="sort-ind" aria-hidden="true"></span><span class="grip" data-grip="state" title="拖动调整列宽，双击恢复默认" data-i18n-title="gripTitle" aria-hidden="true"></span></th>
       <th data-col="name" class="sortable" data-sort="name" aria-sort="none" tabindex="0"><span class="lbl" data-i18n="colName">名称</span><span class="sort-ind" aria-hidden="true"></span><span class="grip" data-grip="name" title="拖动调整列宽，双击恢复默认" data-i18n-title="gripTitle" aria-hidden="true"></span></th>
       <th data-col="cat" class="sortable" data-sort="cat" aria-sort="none" tabindex="0"><span class="lbl" data-i18n="colCat">分类</span><span class="sort-ind" aria-hidden="true"></span><span class="grip" data-grip="cat" title="拖动调整列宽，双击恢复默认" data-i18n-title="gripTitle" aria-hidden="true"></span></th>
+      <th data-col="tags" class="sortable" data-sort="tags" aria-sort="none" tabindex="0"><span class="lbl" data-i18n="colTags">标签</span><span class="sort-ind" aria-hidden="true"></span><span class="grip" data-grip="tags" title="拖动调整列宽，双击恢复默认" data-i18n-title="gripTitle" aria-hidden="true"></span></th>
       <th data-col="size" class="sortable" data-sort="size" aria-sort="none" tabindex="0"><span class="lbl" data-i18n="colSize">体积</span><span class="sort-ind" aria-hidden="true"></span><span class="grip" data-grip="size" title="拖动调整列宽，双击恢复默认" data-i18n-title="gripTitle" aria-hidden="true"></span></th>
       <th data-col="miss" class="sortable" data-sort="miss" aria-sort="none" tabindex="0"><span class="lbl" data-i18n="colMiss">缺失</span><span class="sort-ind" aria-hidden="true"></span><span class="grip" data-grip="miss" title="拖动调整列宽，双击恢复默认" data-i18n-title="gripTitle" aria-hidden="true"></span></th>
       <th data-col="act"><span class="lbl" data-i18n="colAct">操作</span></th>
     </tr></thead>
-    <tbody id="rows"><tr><td colspan="7" class="dim" data-i18n="loading">加载中…</td></tr></tbody>
+    <tbody id="rows"><tr><td colspan="8" class="dim" data-i18n="loading">加载中…</td></tr></tbody>
   </table>
   </div>
 </main>
@@ -465,7 +525,7 @@ const I18N = {
     footBlog: '博客',
     appTitle: 'qbitFM · 文件校验工具',
     subReading: '读取中…',
-    searchPh: '搜索种子名 / 路径 / 关键字',
+    searchPh: '搜索种子名 / 路径 / 分类 / 标签',
     btnSettings: '设置',
     btnRefresh: '刷新',
     cfgBtnTitle: '查看 / 修改 qBittorrent 连接信息',
@@ -484,7 +544,18 @@ const I18N = {
     sevIncomplete: '未下完',
     sevUnknown: '无法判断',
     bulkDelete: '删除全部僵尸种子',
-    colState: '状态', colName: '名称', colCat: '分类', colSize: '体积', colMiss: '缺失', colAct: '操作',
+    colState: '状态', colName: '名称', colCat: '分类', colTags: '标签', colSize: '体积', colMiss: '缺失', colAct: '操作',
+    filterCat: '分类', filterTag: '标签',
+    ddCatTitle: '按分类筛选（可多选；选项与数量随标签筛选联动）',
+    ddTagTitle: '按标签筛选（可多选；选项与数量随分类筛选联动）',
+    ddSearchPh: '筛选选项',
+    ddAll: '全选', ddNone: '清空本组', ddNoMatch: '没有匹配的选项',
+    clearFilters: '清空筛选',
+    clearFiltersTitle: '清空分类/标签筛选（并清掉本地保存的筛选条件）',
+    emptyFiltered: '当前筛选没有匹配的种子',
+    optUncat: '（未分类）', optNoTag: '（无标签）',
+    tagMoreTitle: '全部标签：{tags}',
+    tagChipTitle: '点击按「{tag}」筛选',
     selectAll: '全选',
     gripTitle: '拖动调整列宽，双击恢复默认',
     loading: '加载中…',
@@ -494,6 +565,7 @@ const I18N = {
     subScan: '扫描时间 {time} · 耗时 {ms} ms',
     subSearch: ' · 搜索 “{q}” 命中 {n}/{total}',
     subFilter: ' · 过滤：{f}',
+    subFacet: ' · 分类/标签命中 {n}/{total}',
     emptyRow: '没有符合条件的条目',
     noDetail: '（没有明细，可能是旧缓存，请点刷新）',
     moreHidden: '… 还有 {n} 个未列出',
@@ -673,7 +745,18 @@ const I18N = {
     sevIncomplete: 'Incomplete',
     sevUnknown: 'Unknown',
     bulkDelete: 'Delete all zombie torrents',
-    colState: 'State', colName: 'Name', colCat: 'Category', colSize: 'Size', colMiss: 'Missing', colAct: 'Actions',
+    colState: 'State', colName: 'Name', colCat: 'Category', colTags: 'Tags', colSize: 'Size', colMiss: 'Missing', colAct: 'Actions',
+    filterCat: 'Category', filterTag: 'Tags',
+    ddCatTitle: 'Filter by category (multi-select; options and counts follow the tag filter)',
+    ddTagTitle: 'Filter by tag (multi-select; options and counts follow the category filter)',
+    ddSearchPh: 'Filter options',
+    ddAll: 'Select all', ddNone: 'Clear group', ddNoMatch: 'No matching options',
+    clearFilters: 'Clear filters',
+    clearFiltersTitle: 'Clear the category/tag filters (also clears the saved filter state)',
+    emptyFiltered: 'No torrents match the current filters',
+    optUncat: '(Uncategorized)', optNoTag: '(No tags)',
+    tagMoreTitle: 'All tags: {tags}',
+    tagChipTitle: 'Click to filter by "{tag}"',
     selectAll: 'Select all',
     gripTitle: 'Drag to resize column, double-click to reset',
     loading: 'Loading…',
@@ -683,6 +766,7 @@ const I18N = {
     subScan: 'Scanned {time} · took {ms} ms',
     subSearch: ' · search "{q}" matched {n}/{total}',
     subFilter: ' · filter: {f}',
+    subFacet: ' · category/tag matched {n}/{total}',
     emptyRow: 'No matching entries',
     noDetail: '(No details — possibly stale cache, please refresh)',
     moreHidden: '… {n} more not listed',
@@ -1008,7 +1092,7 @@ async function bootAuth(){
 async function load(force, silent){
   $('#refresh').disabled = !silent;
   $('#refresh').textContent = (force && !silent) ? t('scanning') : t('btnRefresh');
-  if(force && !silent){ $('#rows').innerHTML = '<tr><td colspan="7" class="dim">' + escapeHtml(t('scanningHint')) + '</td></tr>'; }
+  if(force && !silent){ $('#rows').innerHTML = '<tr><td colspan="8" class="dim">' + escapeHtml(t('scanningHint')) + '</td></tr>'; }
   try {
     REP = await api('/api/audit' + (force ? '?refresh=1' : ''));
     $('#err').style.display = 'none';
@@ -1047,7 +1131,7 @@ function fileListHtml(it, limit){
 
 function detailRow(it){
   const miss = it.missingFiles || [];
-  let html = '<tr class="detail-row"><td colspan="7">' +
+  let html = '<tr class="detail-row"><td colspan="8">' +
     '<div class="dhead"><span class="dim">' + escapeHtml(t('savePath')) + '</span> <code>' + escapeHtml(it.savePath||'-') + '</code>' +
     (miss.length ? '<button class="mini" data-copy="' + escapeHtml(miss.map(f=>f.path).join('\n')) + '">' + escapeHtml(t('copyAll')) + '</button>' : '') +
     '</div>';
@@ -1094,10 +1178,226 @@ function actionHtml(it){
 const SEV_KEYS = {zombie:'sevZombie', partial:'sevPartial', ok:'sevOk', unknown:'sevUnknown', incomplete:'sevIncomplete'};
 const FILTER_KEYS = {all:'filterAll', zombie:'sevZombie', partial:'sevPartial', ok:'sevOk', incomplete:'sevIncomplete', unknown:'sevUnknown'};
 
+// ================= 分类 / 标签 多选筛选（facet 联动） =================
+// 语义（甲方确认）：
+//   - 同一维度内多选 = OR（命中任一即算）
+//   - 分类 × 标签 = AND（两个维度都得满足）
+//   - 与状态芯片、搜索框之间同样是 AND
+// facet 联动：分类下拉的候选与计数 = 「状态 + 搜索 + 标签筛选」后的结果集；
+//            标签下拉的候选与计数 = 「状态 + 搜索 + 分类筛选」后的结果集。
+// 空字符串当特殊值用：分类 '' = 未分类，标签 '' = 无标签（qbit 里这两类本来就没有名字）。
+const FILTERS_KEY = 'qbitfmFilters';
+const UNCAT = '', UNTAG = '';
+let F_CAT = new Set(), F_TAG = new Set();
+let FILTERS_RESTORED = false;                     // 首屏恢复完才做一次「丢弃已不存在的值」
+let FACET = {cat: new Map(), tag: new Map()};     // render 时刷新，下拉面板直接用
+const DD_Q = {cat: '', tag: ''};                  // 面板内搜索（只过滤选项本身，不影响结果）
+
+function tagList(it){ return (it && it.tags && it.tags.length) ? it.tags : []; }
+function catOf(it){ return (it && it.category) ? it.category : UNCAT; }
+
+function passCat(it){ return !F_CAT.size || F_CAT.has(catOf(it)); }
+function passTag(it){
+  if(!F_TAG.size) return true;
+  const ls = tagList(it);
+  if(!ls.length) return F_TAG.has(UNTAG);
+  return ls.some(tg => F_TAG.has(tg));
+}
+
+function saveFilters(){
+  try {
+    localStorage.setItem(FILTERS_KEY, JSON.stringify({categories: Array.from(F_CAT), tags: Array.from(F_TAG)}));
+  } catch(e){}
+}
+
+function loadFilters(){
+  try {
+    const o = JSON.parse(localStorage.getItem(FILTERS_KEY) || '{}') || {};
+    const cs = Array.isArray(o.categories) ? o.categories : [];
+    const ts = Array.isArray(o.tags) ? o.tags : [];
+    F_CAT = new Set(cs.filter(v => typeof v === 'string'));
+    F_TAG = new Set(ts.filter(v => typeof v === 'string'));
+  } catch(e){ F_CAT = new Set(); F_TAG = new Set(); }
+}
+
+// pruneFilters：种子被删/改了标签后，把已经不存在于数据里的分类、标签丢掉，
+// 否则界面上看不到这些条件，结果却被它们悄悄过滤掉。
+function pruneFilters(){
+  const cats = new Set(), tags = new Set();
+  ((REP && REP.items) || []).forEach(it => {
+    cats.add(catOf(it));
+    const ls = tagList(it);
+    if(!ls.length) tags.add(UNTAG); else ls.forEach(x => tags.add(x));
+  });
+  let dirty = false;
+  F_CAT.forEach(v => { if(!cats.has(v)){ F_CAT.delete(v); dirty = true; } });
+  F_TAG.forEach(v => { if(!tags.has(v)){ F_TAG.delete(v); dirty = true; } });
+  if(dirty) saveFilters();
+}
+
+function facetCatCounts(base){
+  const m = new Map();
+  base.forEach(it => { const k = catOf(it); m.set(k, (m.get(k) || 0) + 1); });
+  return m;
+}
+
+function facetTagCounts(base){
+  const m = new Map();
+  base.forEach(it => {
+    const ls = tagList(it);
+    if(!ls.length){ m.set(UNTAG, (m.get(UNTAG) || 0) + 1); return; }
+    ls.forEach(x => m.set(x, (m.get(x) || 0) + 1));
+  });
+  return m;
+}
+
+const cmpOpt = (a, b) => String(a).toLowerCase().localeCompare(String(b).toLowerCase(), 'zh-CN', {numeric:true});
+
+// ddOptions：面板里的条目
+//   - 常规 = facet 结果里出现的值（不带 0 计数的噪音）
+//   - 已选但 facet 里已消失的值保留（计数 0），否则用户没法在面板里取消它
+//   - 「未分类」/「无标签」固定排最前
+function ddOptions(kind){
+  const sel = kind === 'cat' ? F_CAT : F_TAG;
+  const facet = kind === 'cat' ? FACET.cat : FACET.tag;
+  const W = kind === 'cat' ? UNCAT : UNTAG;
+  const out = [];
+  facet.forEach((n, v) => out.push({v, n}));
+  sel.forEach(v => { if(!facet.has(v)) out.push({v, n: 0}); });
+  out.sort((a, b) => {
+    if(a.v === W) return -1;
+    if(b.v === W) return 1;
+    return cmpOpt(a.v, b.v);
+  });
+  return out;
+}
+
+function ddLabel(kind, v){
+  if(v === (kind === 'cat' ? UNCAT : UNTAG)) return kind === 'cat' ? t('optUncat') : t('optNoTag');
+  return v;
+}
+
+function ddEl(kind, suffix){ return $('#dd' + (kind === 'cat' ? 'Cat' : 'Tag') + suffix); }
+
+function renderDDPanel(kind){
+  const list = ddEl(kind, 'List');
+  if(!list) return;
+  const all = ddOptions(kind);
+  const search = ddEl(kind, 'Search');
+  if(search) search.hidden = all.length <= 12;      // 选项超过 12 个才给搜索框
+  const q = DD_Q[kind].trim().toLowerCase();
+  const opts = all.filter(o => !q || ddLabel(kind, o.v).toLowerCase().includes(q));
+  const sel = kind === 'cat' ? F_CAT : F_TAG;
+  if(!opts.length){ list.innerHTML = '<div class="ddempty">' + escapeHtml(t('ddNoMatch')) + '</div>'; return; }
+  list.innerHTML = opts.map(o => {
+    const label = ddLabel(kind, o.v);
+    return '<label class="ddopt"><input type="checkbox" data-dd="' + kind + '" data-val="' + escapeHtml(o.v) + '"' + (sel.has(o.v) ? ' checked' : '') + '>' +
+      '<span class="nm" title="' + escapeHtml(label) + '">' + escapeHtml(label) + '</span>' +
+      '<span class="c">' + o.n + '</span></label>';
+  }).join('');
+}
+
+// renderDD：两个按钮的「已选数量」徽标 + 两个面板的内容 + 清空按钮可用性
+function renderDD(){
+  ['cat', 'tag'].forEach(kind => {
+    const n = (kind === 'cat' ? F_CAT : F_TAG).size;
+    const btn = ddEl(kind, 'Btn'), badge = ddEl(kind, 'N');
+    if(btn) btn.classList.toggle('on', n > 0);
+    if(badge){ badge.hidden = n === 0; badge.textContent = n; }
+    renderDDPanel(kind);
+  });
+  const cf = $('#clearFilters');
+  if(cf) cf.disabled = !(F_CAT.size || F_TAG.size);
+}
+
+function openDD(kind, on){
+  const panel = ddEl(kind, 'Panel'), btn = ddEl(kind, 'Btn');
+  if(!panel || !btn) return;
+  if(on) ['cat', 'tag'].forEach(k => { if(k !== kind) openDD(k, false); });   // 同时只开一个
+  panel.hidden = !on;
+  btn.setAttribute('aria-expanded', on ? 'true' : 'false');
+  if(on){
+    renderDDPanel(kind);
+    const s = ddEl(kind, 'Search');
+    if(s && !s.hidden) setTimeout(() => s.focus(), 30);
+  }
+}
+
+function closeDD(){ openDD('cat', false); openDD('tag', false); }
+
+function setDDFilter(kind, val, on){
+  const sel = kind === 'cat' ? F_CAT : F_TAG;
+  if(on) sel.add(val); else sel.delete(val);
+  saveFilters();
+  render();
+}
+
+// 点表格里的标签 chip = 把该标签加入标签筛选（chip 本身不显示 +N，所以不会误点到徽标）
+function addTagFilter(tag){
+  if(!tag) return;
+  F_TAG.add(tag);
+  saveFilters();
+  render();
+}
+
+// 注意：函数名别叫 clearFilters——页面里有个 id="clearFilters" 的按钮，
+// 具名元素会成为全局属性，容易和函数声明抢名字。
+function clearFilterAll(){
+  F_CAT.clear(); F_TAG.clear();
+  try { localStorage.removeItem(FILTERS_KEY); } catch(e){}
+  DD_Q.cat = ''; DD_Q.tag = '';
+  const cs = ddEl('cat', 'Search'), ts = ddEl('tag', 'Search');
+  if(cs) cs.value = ''; if(ts) ts.value = '';
+  closeDD();
+  render();
+}
+
+// 标签列单元格：0 个 → —；1 个 → chip；≥2 个 → 第一个 chip + 「+N」（悬停/聚焦徽标看全部）
+function tagCellHtml(it){
+  const ls = tagList(it);
+  if(!ls.length) return '<span class="dim">—</span>';
+  const chip = '<span class="tagchip" data-tag="' + escapeHtml(ls[0]) + '" title="' + escapeHtml(t('tagChipTitle', {tag: ls[0]})) + '">' + escapeHtml(ls[0]) + '</span>';
+  if(ls.length === 1) return chip;
+  const sep = (LANG === 'en') ? ' / ' : '、';
+  const more = '<span class="tagmore" tabindex="0" title="' + escapeHtml(t('tagMoreTitle', {tags: ls.join(sep)})) + '">+' + (ls.length - 1) + '</span>';
+  return chip + more;
+}
+
+['cat', 'tag'].forEach(kind => {
+  const btn = ddEl(kind, 'Btn'), panel = ddEl(kind, 'Panel');
+  if(btn) btn.addEventListener('click', e => {
+    e.stopPropagation();
+    openDD(kind, panel.hidden);
+  });
+  // 面板内部的点击不冒泡到 document，否则「点外面关闭」会立刻把它关掉
+  if(panel) panel.addEventListener('click', e => e.stopPropagation());
+  if(panel) panel.addEventListener('change', e => {
+    const c = e.target.closest('input[data-dd]'); if(!c) return;
+    setDDFilter(kind, c.dataset.val || '', c.checked);
+  });
+  const search = ddEl(kind, 'Search');
+  if(search) search.addEventListener('input', e => { DD_Q[kind] = e.target.value; renderDDPanel(kind); });
+  const all = ddEl(kind, 'All');
+  if(all) all.addEventListener('click', () => {
+    const sel = kind === 'cat' ? F_CAT : F_TAG;
+    ddOptions(kind).forEach(o => sel.add(o.v));
+    saveFilters(); render();
+  });
+  const none = ddEl(kind, 'None');
+  if(none) none.addEventListener('click', () => {
+    (kind === 'cat' ? F_CAT : F_TAG).clear();
+    saveFilters(); render();
+  });
+});
+if($('#clearFilters')) $('#clearFilters').onclick = clearFilterAll;
+document.addEventListener('click', e => { if(!e.target.closest('.dd')) closeDD(); });
+document.addEventListener('keydown', e => { if(e.key === 'Escape') closeDD(); });
+loadFilters();   // 页面加载即恢复；具体值会在首次 render 时按当前数据 prune 一次
+
 function render(){
   if(!REP){
     $('#sub').textContent = t('subReading');
-    $('#rows').innerHTML = '<tr><td colspan="7" class="dim">' + escapeHtml(t('loading')) + '</td></tr>';
+    $('#rows').innerHTML = '<tr><td colspan="8" class="dim">' + escapeHtml(t('loading')) + '</td></tr>';
     return;
   }
   $('#cTotal').textContent = REP.total;
@@ -1106,23 +1406,41 @@ function render(){
   $('#cZombie').textContent = REP.zombie;
   $('#cIncomplete').textContent = REP.incomplete || 0;
   $('#cZombieSize').textContent = fmt(REP.zombieBytes);
+  // 统计卡片始终显示全量（总量/完好/…不跟着筛选变），避免把「筛出来的 3 个」误读成「一共只有 3 个」。
+  if(!FILTERS_RESTORED){ FILTERS_RESTORED = true; pruneFilters(); }
   const tokens = Q.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  const match = it => {
+  // 状态芯片 + 搜索框先算，作为两个下拉 facet 的共同基线
+  const base = (REP.items||[]).filter(it => {
     if(FILTER!=='all' && it.severity!==FILTER) return false;
     if(!tokens.length) return true;
     const hay = (it.name + ' ' + (it.savePath||'') + ' ' + (it.contentPath||'') + ' ' + (it.category||'') + ' ' +
+      tagList(it).join(' ') + ' ' +
       (it.missingFiles||[]).map(f=>f.path).join(' ')).toLowerCase();
     return tokens.every(t => hay.includes(t));
-  };
-  const rows = (REP.items||[]).filter(match);
+  });
+  // facet：分类看「已过滤标签」的结果，标签看「已过滤分类」的结果——互相刷新，互不覆盖
+  FACET.cat = facetCatCounts(base.filter(passTag));
+  FACET.tag = facetTagCounts(base.filter(passCat));
+  // 跨维度 AND：分类要过、标签也要过
+  const rows = base.filter(it => passCat(it) && passTag(it));
   sortRows(rows); // 排序作用在「筛选后」的结果上；明细行由 items 顺序驱动，天然跟随主行，不做 DOM 搬行
   const total = REP.items.length;
   // 副标题：时间/耗时/搜索命中/过滤全部走字典；日期按界面语言取 locale，数字与体积格式保持不变
   let sub = t('subScan', { time: new Date(REP.generatedAt).toLocaleString((LANG === 'en') ? 'en-US' : 'zh-CN'), ms: REP.tookMs });
   if(tokens.length) sub += t('subSearch', { q: Q.trim(), n: rows.length, total });
   if(FILTER !== 'all') sub += t('subFilter', { f: t(FILTER_KEYS[FILTER] || 'filterAll') });
+  if(F_CAT.size || F_TAG.size) sub += t('subFacet', { n: rows.length, total });
   $('#sub').textContent = sub;
-  if(!rows.length){ $('#rows').innerHTML = '<tr><td colspan="7" class="dim">' + escapeHtml(t('emptyRow')) + '</td></tr>'; return; }
+  renderDD();   // 按钮徽标 + 面板选项/计数（facet）跟着这次结果刷新
+  if(!rows.length){
+    // 有分类/标签条件时给一句更明确的提示 + 一键清空（清空会同时清掉 localStorage）
+    $('#rows').innerHTML = (F_CAT.size || F_TAG.size)
+      ? '<tr><td colspan="8" class="dim">' + escapeHtml(t('emptyFiltered')) +
+        ' <button type="button" class="linkbtn" id="emptyClear">' + escapeHtml(t('clearFilters')) + '</button></td></tr>'
+      : '<tr><td colspan="8" class="dim">' + escapeHtml(t('emptyRow')) + '</td></tr>';
+    return;
+  }
+  VISIBLE_HASHES = rows.map(it => it.hash);
   $('#rows').innerHTML = rows.map(it => {
     const checking = isChecking(it);
     const sevKey = SEV_KEYS[it.severity];
@@ -1134,6 +1452,7 @@ function render(){
       '<td>'+badge+(it.disabledCount > 0 ? '<div style="margin-top:3px"><span class="badge b-disabled" title="'+escapeHtml(t('badgeDisabledTitle'))+'">'+escapeHtml(t('badgeDisabled', {n:it.disabledCount}))+'</span></div>' : '')+'<div class="mono">'+escapeHtml(it.state)+(checking && !/^checking/i.test(it.state||'') ? escapeHtml(t('stateSubmitted')) : '')+'</div></td>'+
       '<td class="name">'+highlight(it.name, tokens)+'<div class="mono" title="'+escapeHtml(it.savePath||'')+'">'+t('savedAt', {path: highlight(it.savePath||'-', tokens)})+'</div></td>'+
       '<td>'+escapeHtml(it.category||'-')+'</td>'+
+      '<td class="tags">'+tagCellHtml(it)+'</td>'+
       '<td>'+fmt(it.size)+'</td>'+
       '<td>'+(it.missingCount
           ? '<button class="linkbtn" data-expand="'+it.hash+'">'+(open?escapeHtml(t('collapse')):escapeHtml(t('expandMissing', {n:it.missingCount})))+'</button>'+
@@ -1151,6 +1470,7 @@ function render(){
 }
 
 let EXPAND_HASH = null; // 手风琴：同一时间只展开一个
+let VISIBLE_HASHES = [];  // 本次渲染真正显示出来的行（筛选后）；「全选」只认这些
 
 // ================= 列宽拖拽 + 列排序 =================
 // 设计要点：
@@ -1159,13 +1479,14 @@ let EXPAND_HASH = null; // 手风琴：同一时间只展开一个
 //   2) 名称列默认 nameAuto=true：自动吃满剩余宽度（窗口变化跟随）；手动拖过之后切成固定宽度。
 //   3) 排序只重排 items 数组后整表重绘 —— 展开中的明细行(detailRow)天然跟着主行走。
 const COLW_KEY = 'qbitAuditColW';
-const COL_ORDER = ['check','state','name','cat','size','miss','act'];
-const COL_DEF = {check:44, state:110, name:420, cat:96, size:104, miss:200, act:196};
-const COL_MIN = {check:36, state:90, name:260, cat:80, size:90, miss:120, act:190};
+// 标签列紧跟「分类」列（甲方指定位置），默认 150px，和别的列一样可拖拽/可排序
+const COL_ORDER = ['check','state','name','cat','tags','size','miss','act'];
+const COL_DEF = {check:44, state:110, name:420, cat:96, tags:150, size:104, miss:200, act:196};
+const COL_MIN = {check:36, state:90, name:260, cat:80, tags:80, size:90, miss:120, act:190};
 // 固定列：宽度锁死、不可拖动（复选框与操作列由用户明确要求固定；以后操作列加按钮时再放开）
 const COL_FIXED = {check:44, act:196};
 const SEV_RANK = {zombie:0, partial:1, unknown:2, incomplete:3, ok:4};
-const SORT_COLS = {state:1, name:1, cat:1, size:1, miss:1}; // 复选框列与操作列不可排序
+const SORT_COLS = {state:1, name:1, cat:1, tags:1, size:1, miss:1}; // 复选框列与操作列不可排序
 
 let COLW = loadColW();
 let COL_DRAG = null;
@@ -1192,7 +1513,7 @@ function loadColW(){
 function saveColW(){
   try{
     localStorage.setItem(COLW_KEY, JSON.stringify({
-      check:COLW.check, state:COLW.state, name:COLW.name, cat:COLW.cat,
+      check:COLW.check, state:COLW.state, name:COLW.name, cat:COLW.cat, tags:COLW.tags,
       size:COLW.size, miss:COLW.miss, act:COLW.act, nameAuto:COLW.nameAuto
     }));
   } catch(e){}
@@ -1381,6 +1702,15 @@ function sortRows(rows){
   if(SORT.key === 'state'){
     // 状态：severity 权重为主，同权重按缺失体积降序（方向只作用在权重上）
     rows.sort((a, b) => (sevRankDiff(a, b) * dir) || ((b.missingBytes || 0) - (a.missingBytes || 0)));
+    return rows;
+  }
+  if(SORT.key === 'tags'){
+    // 标签：按拼接后的字符串比较（升/降序只作用在有标签的行上），空标签永远沉底
+    rows.sort((a, b) => {
+      const ta = tagList(a).join(','), tb = tagList(b).join(',');
+      if(!ta || !tb) return ta ? -1 : (tb ? 1 : 0);
+      return cmpOpt(ta, tb) * dir;
+    });
     return rows;
   }
   let base;
@@ -1713,7 +2043,7 @@ $('#tk').addEventListener('keydown', e => { if(e.key === 'Enter') $('#tkOk').cli
 $('#logoutBtn').onclick = async () => {
   try { await api('/api/logout', {method:'POST'}); } catch(e){}
   REP = null; SEL.clear();
-  $('#rows').innerHTML = '<tr><td colspan="7" class="dim">' + escapeHtml(t('loginNeeded')) + '</td></tr>';
+  $('#rows').innerHTML = '<tr><td colspan="8" class="dim">' + escapeHtml(t('loginNeeded')) + '</td></tr>';
   // 重新取一次会话状态：登出后仍要能按来源告诉用户「令牌去哪儿找」
   try { SESSION = await api('/api/session'); } catch(e){ SESSION = {authed:false}; }
   updateAuthUI();
@@ -1726,6 +2056,11 @@ document.querySelectorAll('.chip').forEach(c => c.onclick = () => {
   c.classList.add('on'); FILTER = c.dataset.f; render();
 });
 $('#rows').addEventListener('click', e => {
+  // 空结果里的「清空筛选」
+  if(e.target.closest('#emptyClear')){ clearFilterAll(); return; }
+  // 标签 chip：点一下就把它加入标签筛选（+N 徽标没有 data-tag，不会误触）
+  const tg = e.target.closest('[data-tag]');
+  if(tg){ addTagFilter(tg.dataset.tag); return; }
   const cp = e.target.closest('button[data-copy]');
   if(cp){ navigator.clipboard && navigator.clipboard.writeText(cp.dataset.copy || '').then(()=>toast(t('toastCopied')), ()=>toast(t('toastCopyFail'), true)); return; }
   const ex = e.target.closest('button[data-expand]');
@@ -1740,8 +2075,8 @@ $('#rows').addEventListener('change', e => {
   if(c.checked) SEL.add(c.dataset.h); else SEL.delete(c.dataset.h);
 });
 $('#checkAll').onchange = e => {
-  const vis = (REP.items||[]).filter(it => FILTER==='all' || it.severity===FILTER);
-  if(e.target.checked) vis.forEach(it => SEL.add(it.hash)); else SEL.clear();
+  // 只勾当前可见（筛选后）的行：筛选掉的行不该被「全选」带进批量操作
+  if(e.target.checked) VISIBLE_HASHES.forEach(h => SEL.add(h)); else SEL.clear();
   render();
 };
 $('#bulkDelete').onclick = () => {
