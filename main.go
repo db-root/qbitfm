@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"embed"
+	"encoding/hex"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -665,6 +667,95 @@ func writeConnFile(path string, c connFile) error {
 	return nil
 }
 
+// ---------------- 访问令牌：留空自动生成（飞牛应用中心上架前置） ----------------
+//
+// 以前 TOKEN 为空等于「完全不鉴权」。这种默认状态直接打包上架，普通用户会在毫无
+// 提示的情况下裸奔（谁扫到端口谁能删种子）。现在留空时自动生成一个随机令牌：
+//   - 优先复用 <连接配置目录>/token（0600）：重启、升级后地址不变，书签不会失效
+//   - 目录不可写（只读容器且没挂 /config）则只在本次运行生效，日志里明确警告
+//   - 显式配置的 TOKEN（环境变量 / -token）始终优先，且不会被写进任何文件
+const tokenFileName = "token"
+
+// tokenFilePath 返回自动生成令牌的存放路径：与连接配置文件同目录，0600。
+func tokenFilePath(configFile string) string {
+	dir := filepath.Dir(configFile)
+	if dir == "" {
+		dir = "."
+	}
+	return filepath.Join(dir, tokenFileName)
+}
+
+// newToken 生成 16 字节随机数的十六进制形式（32 个字符）。
+func newToken() (string, error) {
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b), nil
+}
+
+// resolveToken 决定最终生效的访问令牌，并返回可打印的来源说明：
+// env（显式配置）/ file:<path>（复用已保存的）/ generated:<path>（新生成并保存）/
+// generated-temp（新生成但存不下，重启会变）/ none（生成失败，不鉴权）。
+// 说明里带路径方便启动日志直接展示；令牌值本身只在调用方决定打印时才输出。
+func resolveToken(explicit, configFile string) (string, string) {
+	if t := strings.TrimSpace(explicit); t != "" {
+		return t, "env"
+	}
+	path := tokenFilePath(configFile)
+	if b, err := os.ReadFile(path); err == nil {
+		if t := strings.TrimSpace(string(b)); t != "" {
+			return t, "file:" + path
+		}
+		log.Printf("警告：%s 内容为空，将重新生成访问令牌", path)
+	} else if !os.IsNotExist(err) {
+		log.Printf("警告：读取 %s 失败（%v），将重新生成访问令牌", path, err)
+	}
+	tok, err := newToken()
+	if err != nil {
+		log.Printf("严重警告：无法生成访问令牌（%v）：本次运行不鉴权，请立刻设置 TOKEN", err)
+		return "", "none"
+	}
+	if err := writeFile0600(path, []byte(tok+"\n")); err != nil {
+		log.Printf("警告：无法把自动生成的访问令牌保存到 %s（%v）", path, err)
+		return tok, "generated-temp"
+	}
+	return tok, "generated:" + path
+}
+
+// writeFile0600 原子写入（先写 <path>.tmp 再 rename），权限固定 0600。
+// 与 writeConnFile 同一套路：已有 tmp 也要 chmod 一次，避免沿用旧权限。
+func writeFile0600(path string, b []byte) error {
+	tmp := path + ".tmp"
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(b); err != nil {
+		f.Close()
+		os.Remove(tmp)
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		os.Remove(tmp)
+		return err
+	}
+	if err := f.Close(); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	if err := os.Chmod(tmp, 0o600); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
 // configWritable 判断配置目录能不能写（read_only 容器里不挂 /config 就是不能写）。
 // 返回的第二项是给人看的原因，如「/config 目录不存在」。
 func configWritable(path string) (bool, string) {
@@ -990,7 +1081,7 @@ func main() {
 	var addr, qbitURL, token, pathMap, qbitUser, qbitPass, configFile string
 	flag.StringVar(&addr, "addr", env("LISTEN_ADDR", "127.0.0.1:18080"), "监听地址")
 	flag.StringVar(&qbitURL, "qbit", env("QBIT_URL", "http://127.0.0.1:10001"), "qBittorrent WebUI 地址")
-	flag.StringVar(&token, "token", env("TOKEN", ""), "访问令牌（留空=不鉴权，建议只在局域网用）")
+	flag.StringVar(&token, "token", env("TOKEN", ""), "访问令牌（留空=自动生成并持久化到配置目录，打印在日志里）")
 	flag.StringVar(&pathMap, "pathmap", env("PATH_MAP", ""), "路径映射，逗号分隔 from=to，例如 /vol2/1000/qbit=/data/qbit")
 	flag.StringVar(&qbitUser, "qbit-user", env("QBIT_USER", ""), "qBittorrent WebUI 用户名（留空=按 IP 白名单免登录）")
 	flag.StringVar(&qbitPass, "qbit-pass", env("QBIT_PASS", ""), "qBittorrent WebUI 密码（配合 -qbit-user 使用）")
@@ -1016,6 +1107,11 @@ func main() {
 	}
 	// 配置文件存在则以文件为准（覆盖 QBIT_URL / QBIT_USER / QBIT_PASS）；TOKEN 只认环境变量。
 	applyConnFile(configFile)
+
+	// TOKEN 留空时自动生成并尽量持久化：上架后默认必须是「有鉴权」状态，
+	// 不能靠用户自己去读文档补一个 TOKEN。
+	var tokenSource string
+	cfg.token, tokenSource = resolveToken(token, configFile)
 
 	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/" {
@@ -1156,8 +1252,22 @@ func main() {
 	if qSource == "file" {
 		cfgDesc = "file:" + configFile
 	}
-	log.Printf("qbitfm %s（commit %s）启动：listen=%s qbit=%s token=%v qbit-auth=%s pathmap=%v config=%s",
-		version, commit, addr, qURL, token != "", map[bool]string{true: "账号密码", false: "IP 白名单"}[qUser != ""], cfg.pathMap, cfgDesc)
+	log.Printf("qbitfm %s（commit %s）启动：listen=%s qbit=%s token=%s qbit-auth=%s pathmap=%v config=%s",
+		version, commit, addr, qURL, tokenSource, map[bool]string{true: "账号密码", false: "IP 白名单"}[qUser != ""], cfg.pathMap, cfgDesc)
+	// 自动生成的令牌要打得显眼：这正是「上架后用户怎么进来」的唯一入口。
+	// 显式配置的 TOKEN 只报来源，绝不回显值。
+	switch {
+	case strings.HasPrefix(tokenSource, "generated:"):
+		log.Printf("访问令牌（自动生成，已保存至 %s，重启/升级不变）：%s", tokenFilePath(configFile), cfg.token)
+		log.Printf("访问地址：http://<本机IP>:<端口>/?token=%s（浏览器会记住令牌，之后直接开首页即可）", cfg.token)
+	case tokenSource == "generated-temp":
+		log.Printf("访问令牌（自动生成，未能落盘，重启后会变）：%s", cfg.token)
+		log.Printf("建议挂载一个可写目录并把 CONFIG_FILE 指过去，或显式设置 TOKEN 以固定令牌")
+	case strings.HasPrefix(tokenSource, "file:"):
+		log.Printf("访问令牌（读取自 %s）：%s", tokenFilePath(configFile), cfg.token)
+	case tokenSource == "none":
+		log.Printf("访问令牌：未启用鉴权（生成失败）—— 请立刻显式设置 TOKEN")
+	}
 	if err := http.ListenAndServe(addr, nil); err != nil {
 		log.Fatal(err)
 	}

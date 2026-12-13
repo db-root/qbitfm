@@ -156,7 +156,7 @@ Command-line flags or environment variables (flags win):
 |---|---|---|---|
 | `-addr` | `LISTEN_ADDR` | `127.0.0.1:18080` | Listen address; in containers usually `0.0.0.0:18099` |
 | `-qbit` | `QBIT_URL` | `http://127.0.0.1:10001` | qBittorrent WebUI base URL |
-| `-token` | `TOKEN` | empty (no auth) | Access token; **strongly recommended** |
+| `-token` | `TOKEN` | empty (auto-generated) | Access token; when empty a 32-char random token is generated, saved next to the config file and printed in the startup log |
 | `-pathmap` | `PATH_MAP` | empty | Path mapping, comma-separated `from=to`, several allowed |
 | `-qbit-user` | `QBIT_USER` | empty | qBittorrent WebUI username; empty = rely on IP whitelist |
 | `-qbit-pass` | `QBIT_PASS` | empty | qBittorrent WebUI password, used with `QBIT_USER` (auto re-login on 401/403) |
@@ -191,7 +191,7 @@ Full response schema: [`docs/API.md`](docs/API.md) (Chinese).
 ## Security
 
 - Listen on your LAN only, or put it behind a reverse proxy with HTTPS and authentication
-- **Always set `TOKEN`**: the UI can delete torrents; even though files are kept by default, that is still a destructive operation
+- **Auth is on by default**: leaving `TOKEN` empty no longer disables auth — a random token is generated, persisted to `<config dir>/token` (0600) and printed to the startup log. Set `TOKEN` explicitly if you need a fixed value. The UI can delete torrents; even though files are kept by default, that is still a destructive operation
 - Mount data volumes **read-only**; this tool never deletes files itself — with `deleteFiles=true` qBittorrent performs the deletion under its own process permissions
 - If you must expose it publicly, terminate TLS in front of it and keep the token out of logs, browser history and chat messages
 - The qBittorrent credentials you configure are only used to call `/api/v2/auth/login` on your own instance; nothing is sent anywhere else
