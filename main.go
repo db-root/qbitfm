@@ -40,12 +40,46 @@ var (
 	commit  = "none"
 )
 
+// 页脚链接：留空表示由 repoURL 推导，界面按空值隐藏该项。
+// 分叉/镜像发布可在构建期覆盖，例如：
+//
+//	go build -ldflags "-X main.repoURL=https://gitee.com/you/qbitfm -X main.blogURL=https://example.com"
+var (
+	repoURL     = "https://github.com/db-root/qbitfm"
+	docsURL     = "" // 默认 repoURL + "#readme"
+	releasesURL = "" // 默认 repoURL + "/tags"：发布记录，每个版本在这里留说明
+	issuesURL   = "" // 默认 repoURL + "/issues"
+	blogURL     = "https://elisky.cn"
+)
+
 // printVersion 打印版本与构建信息后退出（-version）。
 func printVersion() {
 	fmt.Printf("qbitfm %s\n", version)
 	fmt.Printf("  commit:   %s\n", commit)
 	fmt.Printf("  go:       %s\n", runtime.Version())
 	fmt.Printf("  platform: %s/%s\n", runtime.GOOS, runtime.GOARCH)
+}
+
+// footerLinks 给界面页脚用：空字符串 = 不放这一项（前端隐藏），
+// 这样内网/分叉部署可以只留版本号，页脚不会出现死链。
+func footerLinks() map[string]string {
+	base := strings.TrimRight(repoURL, "/")
+	or := func(v, suffix string) string {
+		if strings.TrimSpace(v) != "" {
+			return v
+		}
+		if base == "" {
+			return ""
+		}
+		return base + suffix
+	}
+	return map[string]string{
+		"repo":     base,
+		"docs":     or(docsURL, "#readme"),
+		"releases": or(releasesURL, "/tags"),
+		"issues":   or(issuesURL, "/issues"),
+		"blog":     strings.TrimSpace(blogURL),
+	}
 }
 
 type config struct {
@@ -2161,6 +2195,7 @@ func handleSessionAPI(w http.ResponseWriter, r *http.Request) {
 		"sessionSeconds":      int(sessionTTLOf().Seconds()),
 		"version":             version,
 		"commit":              commit,
+		"links":               footerLinks(),
 	})
 }
 

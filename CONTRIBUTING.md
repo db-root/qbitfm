@@ -113,6 +113,28 @@ git tag -a vx.y.z -m "vx.y.z" && git push origin vx.y.z
 
 本地预演发布产物：`make release`（输出到 `dist/`，含 `checksums.txt`）。
 
+### 发布记录（Release notes）必须写
+
+界面页脚的「发布记录」指向 `https://github.com/<owner>/qbitfm/tags`——**那里只显示 tag + Release 标题**。所以每个正式 tag 都要配一条 Release，否则用户点进去只看到版本号和源码包，以为什么都没变。
+
+写法：把当版 CHANGELOG 段「对外化」改写（去掉 commit 证据、测试数量、内部实现细节），固定五段：
+
+1. 一句话定位（这版为什么值得升级）
+2. 主要变化（用户视角，5–7 条）
+3. 破坏性变更 / 迁移步骤（有才写）
+4. 安装（Docker / 二进制 / FPK）
+5. 附件与 SHA256
+
+### 页脚链接（分叉/内网部署）
+
+页脚链接由 `main.go` 的五个变量决定，构建期可覆盖，留空即隐藏该项：
+
+```bash
+go build -ldflags "-X main.repoURL=https://gitee.com/you/qbitfm -X main.blogURL=https://example.com" .
+```
+
+`docsURL` / `releasesURL` / `issuesURL` 留空时会自动取 `repoURL` + `#readme` / `/tags` / `/issues`。
+
 ## License
 
 贡献即表示同意以 [MIT](LICENSE) 授权。
