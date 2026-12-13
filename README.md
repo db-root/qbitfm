@@ -182,6 +182,7 @@ services:
     environment:
       - LISTEN_ADDR=0.0.0.0:18099
       - QBIT_URL=http://127.0.0.1:10001
+      # 想用界面里的「轮换访问令牌」：删掉 TOKEN，改为挂载可写 /config 并设 CONFIG_FILE=/config/qbitfm.json
       - TOKEN=换成你自己的随机串
     volumes:
       - /vol2/1000/qbit:/vol2/1000/qbit:ro   # 必须与 qBittorrent 的保存路径一致
@@ -189,8 +190,11 @@ services:
 
 ```bash
 docker compose up -d
-# 浏览器打开（token 用你配置的那个）
-# http://<NAS-IP>:18099/?token=<TOKEN>
+# 首次进入：先看启动日志里自动生成的令牌
+docker logs qbitfm | grep 访问令牌
+# 用「一次性引导」地址打开：校验成功后 302 到不带令牌的 /，地址栏不会留下令牌
+# http://<NAS-IP>:18099/?token=<上面的令牌>
+# 之后直接开 http://<NAS-IP>:18099/ 即可（会话 Cookie 已生效）
 ```
 
 > **挂载路径必须和 qBittorrent 里的保存路径一致**。qbit 里是 `/vol2/1000/qbit/...`，容器里就必须能看到同一个绝对路径，否则所有种子都会误判成「整包缺失」。
@@ -238,7 +242,12 @@ go run . -addr 127.0.0.1:28080 -qbit http://127.0.0.1:18999 \
 
 > `QBIT_USER` 与 `QBIT_PASS` **必须成对配置**：只配 user 不配 pass，登录会失败（启动日志会告警）。两者都留空时按「IP 白名单免登录」访问，详见 [qBittorrent 侧准备](#qbittorrent-侧准备)。
 
-鉴权支持三种携带方式：`?token=…`、请求头 `X-Token: …`、Cookie `token=…`。
+鉴权分两种入口，浏览器地址栏里**永远不出现令牌**：
+
+- **浏览器**：登录框提交令牌 → 服务端下发 `HttpOnly` + `SameSite=Strict` 的签名会话 Cookie（默认 7 天，`-session-ttl` / `SESSION_TTL` 可配）。带 `?token=…` 访问首页只做**一次性引导**：校验后 302 到干净的 `/`；`#token=…` 由前端读取后 `history.replaceState` 抹掉。
+- **CLI / 脚本**：请求头 `X-Token: …` 或 `Authorization: Bearer …`。
+
+`?token=` 与旧的明文 `Cookie: token=…` **不再**参与接口鉴权。会话 Cookie 的写操作还需自定义头 `X-Requested-With: qbitfm`（CSRF 防护）；登录失败按 IP 限速（15 分钟 10 次）。细节与威胁模型见 [docs/AUTH.md](docs/AUTH.md)。
 
 ### 在界面里改连接信息（v0.4.0+）
 
@@ -250,7 +259,9 @@ go run . -addr 127.0.0.1:28080 -qbit http://127.0.0.1:18999 \
 - 只读展示：当前配置来源（配置文件 / 环境变量）、配置文件路径、访问令牌是否启用
 - 「测试连接」只试不存，会回显 qBittorrent 版本与种子数；「保存」写盘后**立即生效**并自动重扫一次
 - **优先级：配置文件 > 环境变量**。配置文件存在就以它为准（`QBIT_URL` / `QBIT_USER` / `QBIT_PASS` 会被忽略）；删掉配置文件、重启进程即回到环境变量
-- **`TOKEN` 不进配置文件、界面也不提供修改入口**（否则改错就把自己锁在门外了）。显式设置只能走环境变量 / 启动参数；**留空时自动生成** 32 位随机串并保存到 `<配置目录>/token`（`0600`），重启与升级后保持不变，令牌同时打印在启动日志里
+- **访问令牌**：留空时自动生成 32 位随机串并保存到 `<配置目录>/token`（`0600`），重启与升级后保持不变，同时打印在启动日志里；显式设置 `TOKEN` 时以环境变量为准
+- **令牌轮换**：来源是令牌文件时，设置页有「轮换访问令牌」——需输入当前令牌二次确认，新令牌可留空自动生成；新令牌**只显示一次**，旧令牌保留 10 分钟宽限，当前浏览器立即换发新会话、不会被踢出去。来源是 `TOKEN` 环境变量时该面板只读，并明确提示「由 TOKEN 环境变量提供，界面不可修改」
+- 界面**没有**、也不会有「关闭鉴权」开关
 - 密码只落在配置文件里（权限 `0600`，原子写入），接口只返回「是否已设置」布尔值，日志里也不会出现
 
 配置文件默认 `/config/qbitfm.json`（`-config` / `CONFIG_FILE` 可改），内容形如：
@@ -261,7 +272,7 @@ go run . -addr 127.0.0.1:28080 -qbit http://127.0.0.1:18999 \
 
 > 容器是 `read_only: true`，所以**必须把可写目录挂到 `/config`** 才能保存；没挂时界面照样能打开、能测试，但输入框禁用并提示原因（只读）。挂载方法见 [docs/DEPLOY.md](docs/DEPLOY.md#用界面改连接信息v040)。
 
-也可以在 URL 后面加 `#settings` 直接打开这个弹窗（例如 `http://<NAS-IP>:18099/?token=<TOKEN>#settings`），方便收藏。
+也可以在 URL 后面加 `#settings` 直接打开这个弹窗（例如 `http://<NAS-IP>:18099/#settings`），方便收藏；未登录时会先弹登录框。
 
 ---
 
@@ -272,6 +283,10 @@ go run . -addr 127.0.0.1:28080 -qbit http://127.0.0.1:18999 \
 | GET | `/` | 单页界面 |
 | GET | `/healthz` | 健康检查，返回 `ok` |
 | GET | `/api/audit` | 巡检结果（60 秒缓存）；`?refresh=1` 强制重扫 |
+| POST | `/api/login` | 提交令牌换会话 Cookie（JSON `{token}` 或 form `token=…`）；失败 403、限速 429 |
+| POST | `/api/logout` | 清除会话 Cookie |
+| GET | `/api/session` | 会话状态与令牌来源（`authed/tokenSource/canRotate/tokenPath`），不返回令牌值 |
+| POST | `/api/token/rotate` | 轮换访问令牌（需 re-auth；仅令牌文件来源可用） |
 | POST | `/api/torrents/delete` | 删种子，form 参数 `hashes=a\|b`、`deleteFiles=true\|false` |
 | POST | `/api/torrents/pause` | 暂停种子，form 参数 `hashes=…` |
 | POST | `/api/torrents/resume` | 继续种子，form 参数 `hashes=…` |
@@ -282,10 +297,16 @@ go run . -addr 127.0.0.1:28080 -qbit http://127.0.0.1:18999 \
 | POST | `/api/config` | 保存连接信息并立即生效（JSON 同上，可加 `clearPass:true`）；目录不可写返回 409 |
 
 ```bash
-curl -s "http://127.0.0.1:18099/api/audit?refresh=1&token=$TOKEN" | jq '{total,ok,partial,zombie,zombieBytes}'
+# CLI/脚本用 X-Token 头（地址栏的 ?token= 只用于浏览器一次性引导）
+curl -s -H "X-Token: $TOKEN" "http://127.0.0.1:18099/api/audit?refresh=1" \
+  | jq '{total,ok,partial,zombie,zombieBytes}'
+
+# 取当前令牌（文件来源）
+qbitfm -print-token                            # 二进制安装
+docker exec qbitfm /app/qbitfm -print-token    # 容器
 ```
 
-完整响应结构见 [`docs/API.md`](docs/API.md)。
+完整响应结构见 [`docs/API.md`](docs/API.md)；鉴权/会话/轮换与威胁模型见 [`docs/AUTH.md`](docs/AUTH.md)。
 
 ---
 
@@ -294,7 +315,8 @@ curl -s "http://127.0.0.1:18099/api/audit?refresh=1&token=$TOKEN" | jq '{total,o
 - 建议 **只监听内网**，或前置反代加 HTTPS 与身份验证
 - `TOKEN` 默认就是**开启**的：留空也会自动生成（不再有「空 = 无鉴权」的裸奔状态）；想固定令牌就在环境变量里显式设置。这个界面能删种子，虽然默认不删文件，但仍属破坏性操作
 - 容器只挂载 **只读** 数据卷：工具本身不做文件删除；`deleteFiles=true` 时是 qBittorrent 在自己进程权限下删文件
-- 不要把带 token 的 URL 发到公共渠道
+- 不要把带 token 的 URL 发到公共渠道；令牌泄露后优先在界面轮换（旧令牌 10 分钟后失效），或 `qbitfm -rotate-token` 后重启
+- 会话 Cookie 是 `HttpOnly`，页面脚本读不到；但内网 HTTP 下浏览器仍会明文发送 Cookie，对公网暴露时请务必在反代终止 TLS 并转发 `X-Forwarded-Proto: https`
 
 ---
 

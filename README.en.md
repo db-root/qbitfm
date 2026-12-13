@@ -105,7 +105,11 @@ services:
 
 ```bash
 docker compose up -d
-# open http://<host>:18099/?token=<TOKEN>
+# first run: the token is printed in the container log
+docker logs qbitfm | grep -i token
+# open the one-time bootstrap URL: it 302-redirects to a clean / and sets a session cookie
+# http://<host>:18099/?token=<TOKEN>
+# afterwards just open http://<host>:18099/ — the address bar never contains the token
 ```
 
 > **The mounted path must match the save path qBittorrent reports.** If qBittorrent says `/data/qbit/...`, the container must see the very same absolute path, otherwise every torrent is misclassified as a zombie.
@@ -160,9 +164,18 @@ Command-line flags or environment variables (flags win):
 | `-pathmap` | `PATH_MAP` | empty | Path mapping, comma-separated `from=to`, several allowed |
 | `-qbit-user` | `QBIT_USER` | empty | qBittorrent WebUI username; empty = rely on IP whitelist |
 | `-qbit-pass` | `QBIT_PASS` | empty | qBittorrent WebUI password, used with `QBIT_USER` (auto re-login on 401/403) |
+| `-session-ttl` | `SESSION_TTL` | `168h` | Browser session cookie lifetime |
+| `-rotate-grace` | `TOKEN_ROTATE_GRACE` | `10m` | How long the previous token keeps working after a rotation |
+| `-print-token` | – | – | Print the current token source and value (value only for file-based tokens), then exit |
+| `-rotate-token` | – | – | Generate a new token into the token file, then exit (file source only; restart the service to apply) |
 | `-version` | – | – | Print version, commit, Go version and platform, then exit |
 
-The token can be supplied three ways: `?token=…`, the `X-Token: …` header, or a `token=…` cookie.
+Authentication has two entry points and the browser address bar **never carries the token**:
+
+- **Browser**: the login form POSTs the token once; the server replies with a signed `HttpOnly` + `SameSite=Strict` session cookie (7 days by default, configurable with `-session-ttl` / `SESSION_TTL`). `?token=…` on `/` is a **one-time bootstrap**: it redirects (302) to a clean `/`; `#token=…` is stripped by the frontend with `history.replaceState` before the login call.
+- **CLI / scripts**: the `X-Token: …` header or `Authorization: Bearer …`.
+
+`?token=` and the legacy plain `Cookie: token=…` no longer authenticate API calls. Session-cookie write requests must also send `X-Requested-With: qbitfm` (CSRF), and failed logins are rate-limited per IP (10 per 15 min). See [docs/AUTH.md](docs/AUTH.md) (Chinese) for the threat model.
 
 If `QBIT_USER` is set but `QBIT_PASS` is empty, a warning is logged at startup.
 
@@ -175,13 +188,23 @@ If `QBIT_USER` is set but `QBIT_PASS` is empty, a warning is logged at startup.
 | GET | `/` | Single-page UI |
 | GET | `/healthz` | Health check, returns `ok` |
 | GET | `/api/audit` | Audit report (60 s cache); `?refresh=1` forces a rescan |
+| POST | `/api/login` | Exchange a token for a session cookie (JSON `{token}` or form `token=…`); 403 on bad token, 429 when rate-limited |
+| POST | `/api/logout` | Clear the session cookie |
+| GET | `/api/session` | Session state and token source (`authed/tokenSource/canRotate/tokenPath`); never returns the token |
+| POST | `/api/token/rotate` | Rotate the access token (re-auth required; file-based tokens only) |
 | POST | `/api/torrents/delete` | Delete torrents; form fields `hashes=a\|b`, `deleteFiles=true\|false` |
 | POST | `/api/torrents/pause` | Pause torrents; form field `hashes=…` |
 | POST | `/api/torrents/resume` | Resume torrents; form field `hashes=…` |
 | POST | `/api/torrents/recheck` | Recheck (refill); form field `hashes=…`, max 3 per request, never auto-resumes |
 
 ```bash
-curl -s "http://127.0.0.1:18099/api/audit?refresh=1&token=$TOKEN" | jq '{total,ok,partial,zombie,zombieBytes}'
+# CLI/scripts use the X-Token header (?token= in the URL is only for the one-time browser bootstrap)
+curl -s -H "X-Token: $TOKEN" "http://127.0.0.1:18099/api/audit?refresh=1" \
+  | jq '{total,ok,partial,zombie,zombieBytes}'
+
+# read the current token (file-based source)
+qbitfm -print-token                            # binary install
+docker exec qbitfm /app/qbitfm -print-token    # container
 ```
 
 Full response schema: [`docs/API.md`](docs/API.md) (Chinese).
@@ -192,8 +215,10 @@ Full response schema: [`docs/API.md`](docs/API.md) (Chinese).
 
 - Listen on your LAN only, or put it behind a reverse proxy with HTTPS and authentication
 - **Auth is on by default**: leaving `TOKEN` empty no longer disables auth — a random token is generated, persisted to `<config dir>/token` (0600) and printed to the startup log. Set `TOKEN` explicitly if you need a fixed value. The UI can delete torrents; even though files are kept by default, that is still a destructive operation
+- **Token rotation**: when the token comes from the token file, Settings offers "Rotate access token" — re-authenticate with the current token, optionally auto-generate the new one. The new token is shown **once**, the old one stays valid for 10 minutes, and the current browser is re-issued a session cookie (you are not logged out). With `TOKEN` env var the panel is read-only. There is **no** "disable auth" switch
 - Mount data volumes **read-only**; this tool never deletes files itself — with `deleteFiles=true` qBittorrent performs the deletion under its own process permissions
-- If you must expose it publicly, terminate TLS in front of it and keep the token out of logs, browser history and chat messages
+- If you must expose it publicly, terminate TLS in front of it, forward `X-Forwarded-Proto: https` (so the cookie gets `Secure`) and keep the token out of logs, browser history and chat messages
+- Rotate the token in the UI (old token dies after 10 minutes) or run `qbitfm -rotate-token` and restart if the token leaked
 - The qBittorrent credentials you configure are only used to call `/api/v2/auth/login` on your own instance; nothing is sent anywhere else
 
 Found a vulnerability? Please follow [SECURITY.md](SECURITY.md) — do **not** open a public issue.
