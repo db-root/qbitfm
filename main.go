@@ -1237,15 +1237,21 @@ func rotateTokenCLI(explicit, configFile string) int {
 }
 
 // printTokenCLI 实现 -print-token：打印令牌来源，仅文件来源才打印令牌值。
+// printTokenCLI 是「忘了令牌怎么办」的官方答案：本机执行即可打印当前生效的令牌。
+// 环境变量来源也打印值——能在服务器上执行这条命令的人，本来就能读到 .env / 容器配置，
+// 让他自助取回远比把令牌塞进 URL 或翻聊天记录安全。
 func printTokenCLI(explicit, configFile string) int {
-	if strings.TrimSpace(explicit) != "" {
-		fmt.Println("令牌来源：TOKEN 环境变量 / -token（值不打印）")
+	if t := strings.TrimSpace(explicit); t != "" {
+		fmt.Println("令牌来源：TOKEN 环境变量 / -token")
+		fmt.Printf("令牌：%s\n", t)
+		printTokenUsage(t)
 		return 0
 	}
 	path := tokenFilePath(configFile)
 	b, err := os.ReadFile(path)
 	if err != nil {
 		fmt.Printf("令牌来源：未生成（读取 %s 失败：%v）\n", path, err)
+		fmt.Println("提示：启动服务时会自动生成；若配置目录不可写，令牌只存在于进程内存（重启会变）。")
 		return 1
 	}
 	tok := strings.TrimSpace(string(b))
@@ -1258,7 +1264,30 @@ func printTokenCLI(explicit, configFile string) int {
 		perm = fmt.Sprintf("，权限 %o", fi.Mode().Perm())
 	}
 	fmt.Printf("令牌来源：文件 %s%s\n令牌：%s\n", path, perm, tok)
+	printTokenUsage(tok)
 	return 0
+}
+
+// printTokenUsage 把「拿到令牌之后怎么用」一并打出来，省得再翻文档。
+func printTokenUsage(tok string) {
+	fmt.Println("用法：")
+	fmt.Printf("  浏览器：http://<主机>:<端口>/?token=%s（一次性引导，随后地址栏自动变干净）\n", tok)
+	fmt.Println("  命令行：curl -H \"X-Token: <令牌>\" http://<主机>:<端口>/api/audit")
+}
+
+// tokenPrintCommand 给界面用：告诉用户「在服务器上执行哪条命令能取回令牌」。
+// 按运行形态分别给出容器 / 飞牛 FPK / 二进制三种写法。
+func tokenPrintCommand() string {
+	cfgPath := cfg.configFile
+	if strings.HasPrefix(cfgPath, "/var/apps/") {
+		// FPK：/var/apps/qbitfm/etc/qbitfm.json → 包内自带的 cmd/token 包装脚本
+		return filepath.Dir(filepath.Dir(cfgPath)) + "/cmd/token"
+	}
+	if _, err := os.Stat("/.dockerenv"); err == nil {
+		// 容器内二进制固定在 /qbitfm；容器名默认 qbitfm，按实际替换
+		return "docker exec qbitfm /qbitfm -print-token"
+	}
+	return "qbitfm -print-token"
 }
 
 // tokenSourceHuman 给启动日志/接口用的一句话来源说明（绝不包含令牌值）。
@@ -1731,6 +1760,7 @@ func handleSessionAPI(w http.ResponseWriter, r *http.Request) {
 		"tokenPath":           currentTokenPath(),
 		"canRotate":           kind == "file",
 		"rotateBlockedReason": reason,
+		"tokenPrintCmd":       tokenPrintCommand(),
 		"rotateGraceSeconds":  int(rotateGraceOf().Seconds()),
 		"sessionSeconds":      int(sessionTTLOf().Seconds()),
 		"version":             version,

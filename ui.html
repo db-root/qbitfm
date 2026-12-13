@@ -482,7 +482,8 @@ const I18N = {
     tokenOk: '登录',
     loginNeeded: '请先登录',
     loginHintFile: '令牌保存在 {path}（权限 0600）；首次安装自动生成的令牌也会打印在启动日志里。',
-    loginHintEnv: '令牌由部署时设置的 TOKEN 环境变量提供，请向部署者索取。',
+    loginHintEnv: '令牌由部署时设置的 TOKEN 环境变量提供。',
+    loginHintCmd: '在服务器上执行 {cmd} 可直接打印',
     loginHintTemp: '令牌未能写入磁盘，只存在于本次启动日志里，重启后会变化。',
     loginHintNone: '当前没有可用的访问令牌（鉴权未启用）。',
     loginHintPathUnknown: '配置目录下的 token 文件',
@@ -652,7 +653,8 @@ const I18N = {
     tokenOk: 'Sign in',
     loginNeeded: 'Please sign in first',
     loginHintFile: 'The token is stored in {path} (mode 0600); a token generated on first run is also printed in the startup log.',
-    loginHintEnv: 'The token comes from the TOKEN environment variable set at deploy time — ask whoever deployed it.',
+    loginHintEnv: 'The token comes from the TOKEN environment variable set at deploy time.',
+    loginHintCmd: 'Run {cmd} on the server to print it',
     loginHintTemp: 'The token could not be persisted and only exists in this run\'s log; it changes after a restart.',
     loginHintNone: 'No access token is available (authentication is disabled).',
     loginHintPathUnknown: 'the token file in the config directory',
@@ -793,9 +795,11 @@ async function api(path, opts){
 // FPK 形态下就是 /var/apps/qbitfm/etc/token（etc → @appconf），Docker 下是 /config/token。
 function tokenHintText(){
   const s = SESSION || {};
+  // 命令提示放在 switch 之外：case 之前的语句不会被执行（还会踩 TDZ）
+  const cmdTip = s.tokenPrintCmd ? ' · ' + t('loginHintCmd', {cmd: s.tokenPrintCmd}) : '';
   switch(s.tokenSource){
-    case 'file': return t('loginHintFile', {path: s.tokenPath || t('loginHintPathUnknown')});
-    case 'env': return t('loginHintEnv');
+    case 'file': return t('loginHintFile', {path: s.tokenPath || t('loginHintPathUnknown')}) + cmdTip;
+    case 'env': return t('loginHintEnv') + cmdTip;
     case 'temp': return t('loginHintTemp');
     default: return t('loginHintNone');
   }

@@ -91,7 +91,7 @@ X-Requested-With: qbitfm
 3. **原子写**：写到与配置文件同目录的 `token`（`0600`，`.tmp` + rename）；
 4. **宽限期**：旧令牌保留 10 分钟（`-rotate-grace` / `TOKEN_ROTATE_GRACE` 可调；内存实现，重启即失效），方便其它浏览器/书签过渡；
 5. **不踢自己**：响应里立即为当前浏览器换发新会话 Cookie；
-6. **只显示一次**：新令牌仅在本次响应体中返回，前端弹窗展示 + 复制按钮 + 显式警告；之后再也取不回（只能看令牌文件或 `-print-token`）；
+6. **只显示一次**：新令牌仅在本次响应体中返回，前端弹窗展示 + 复制按钮 + 显式警告；之后只能靠令牌文件或 `-print-token` 取回；
 7. **失败如实报**：磁盘只读/权限不足返回 500 且文案写明「令牌未变更」，绝不假装成功。
 
 令牌来源是环境变量时，设置页显示「令牌由 TOKEN 环境变量提供，界面不可修改」，没有轮换按钮。
@@ -117,14 +117,14 @@ qbitfm -rotate-token
 | 形态 | 配置文件 | 令牌文件 | 首次怎么拿到 | 怎么轮换 |
 |---|---|---|---|---|
 | 二进制 / systemd | `$XDG_CONFIG_HOME/qbitfm/config.json` 或 `~/.config/qbitfm/config.json`（可用 `-config` 改） | 同目录 `token`（如 `~/.config/qbitfm/token`） | 启动日志里自动生成的令牌；或 `qbitfm -print-token` | 界面「设置 → 轮换访问令牌」；或 `qbitfm -rotate-token` + 重启 |
-| Docker（`read_only` + `/config` 卷） | `/config/qbitfm.json` | `/config/token` | `docker logs qbitfm`；或 `docker exec qbitfm /app/qbitfm -print-token` | 界面轮换（推荐）；或 `docker exec qbitfm /app/qbitfm -rotate-token` 后重启容器 |
+| Docker（`read_only` + `/config` 卷） | `/config/qbitfm.json` | `/config/token` | `docker logs qbitfm`；或 `docker exec qbitfm /qbitfm -print-token` | 界面轮换（推荐）；或 `docker exec qbitfm /qbitfm -rotate-token` 后重启容器 |
 | 飞牛 FPK | `/var/apps/qbitfm/etc/qbitfm.json`（`etc` → `/vol1/@appconf/qbitfm`） | `/var/apps/qbitfm/etc/token`（落在 `@appconf`，升级保留） | 应用日志 `@appdata/logs/qbitfm.log`（首启自动生成的令牌会打印一次）；或 `-print-token` | 界面轮换；或 `-rotate-token` + 重启应用 |
 
 > 首次安装必须**打印一次**令牌到启动日志：FPK 用户不会 ssh，只会在应用日志/界面里看。登录框也会按来源提示路径（文件来源直接显示实际 `tokenPath`）。
 
 ### 找回令牌（丢了令牌的救急顺序）
 
-1. 试 `-print-token`（文件来源直接给值；env 来源只能改环境变量）；
+1. 试 `-print-token`（**文件来源与 env 来源都会打印值**；容器里用 `docker exec qbitfm /qbitfm -print-token`，FPK 用 `/var/apps/qbitfm/cmd/token`）——能在服务器上执行它的人本来就能读到 `.env`，自助取回比把令牌塞进 URL 安全；
 2. 看启动日志：`docker logs qbitfm` / `journalctl -u qbitfm` / FPK 的 `@appdata/logs/qbitfm.log`；
 3. 都不行就用 `-rotate-token` 生成新令牌并重启（旧会话/旧令牌全部作废）。
 

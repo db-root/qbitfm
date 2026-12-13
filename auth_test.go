@@ -615,3 +615,30 @@ func TestTokenCLI(t *testing.T) {
 		t.Fatalf("-print-token 应成功，得到 %d", code)
 	}
 }
+
+// env 来源也要能打印令牌值（否则用户丢了令牌只能改 .env 重建）。
+func TestPrintTokenCLIEnv(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "qbitfm.json")
+	if code := printTokenCLI("env-value-123", cfgPath); code != 0 {
+		t.Fatalf("env 来源 -print-token 应返回 0，得到 %d", code)
+	}
+	if _, err := os.Stat(tokenFilePath(cfgPath)); !os.IsNotExist(err) {
+		t.Fatal("打印 env 令牌不得顺手创建令牌文件")
+	}
+}
+
+// 界面拿到的「取令牌命令」要按部署形态区分。
+func TestTokenPrintCommand(t *testing.T) {
+	saved := cfg
+	defer func() { cfg = saved }()
+
+	cfg.configFile = "/tmp/somewhere/qbitfm.json"
+	if got := tokenPrintCommand(); got != "qbitfm -print-token" {
+		t.Fatalf("二进制形态应给 qbitfm -print-token，得到 %q", got)
+	}
+	cfg.configFile = "/var/apps/qbitfm/etc/qbitfm.json"
+	if got := tokenPrintCommand(); got != "/var/apps/qbitfm/cmd/token" {
+		t.Fatalf("FPK 形态应给包内 cmd/token，得到 %q", got)
+	}
+}

@@ -1,0 +1,17 @@
+#!/bin/sh
+# qbitfm · 打印当前访问令牌
+#
+# 用途：忘记令牌时，在服务器上直接执行本脚本取回（不需要登录界面、不需要翻日志）。
+# 只读操作：不会生成新令牌、不会改动任何文件。
+set -u
+_DIR=$(cd -- "$(dirname -- "$0")" && pwd)
+. "$_DIR/common.sh" "$_DIR/token"
+
+BIN=$(binary_path)
+if [ ! -x "$BIN" ]; then
+	echo "找不到可执行文件 $BIN（本机架构 $(uname -m)）" >&2
+	exit 78
+fi
+
+# 直接把 -print-token 的输出透传出去：包含来源、令牌值与用法
+exec "$BIN" -print-token -config "$CONFIG_FILE"

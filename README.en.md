@@ -166,7 +166,7 @@ Command-line flags or environment variables (flags win):
 | `-qbit-pass` | `QBIT_PASS` | empty | qBittorrent WebUI password, used with `QBIT_USER` (auto re-login on 401/403) |
 | `-session-ttl` | `SESSION_TTL` | `168h` | Browser session cookie lifetime |
 | `-rotate-grace` | `TOKEN_ROTATE_GRACE` | `10m` | How long the previous token keeps working after a rotation |
-| `-print-token` | – | – | Print the current token source and value (value only for file-based tokens), then exit |
+| `-print-token` | – | – | Print the current token source, value and usage (also for env-provided tokens), then exit |
 | `-rotate-token` | – | – | Generate a new token into the token file, then exit (file source only; restart the service to apply) |
 | `-version` | – | – | Print version, commit, Go version and platform, then exit |
 
@@ -203,9 +203,13 @@ curl -s -H "X-Token: $TOKEN" "http://127.0.0.1:18099/api/audit?refresh=1" \
   | jq '{total,ok,partial,zombie,zombieBytes}'
 
 # read the current token (file-based source)
-qbitfm -print-token                            # binary install
-docker exec qbitfm /app/qbitfm -print-token    # container
+qbitfm -print-token                          # binary / systemd
+docker exec qbitfm /qbitfm -print-token      # Docker (replace the container name)
+/var/apps/qbitfm/cmd/token                   # fnOS FPK
 ```
+
+> Not signed in? The sign-in dialog tells you exactly which command to run on the server.
+> The container image is built `FROM scratch` — there is **no shell**, so use `docker exec <container> /qbitfm …`, never `docker exec -it … sh`.
 
 Full response schema: [`docs/API.md`](docs/API.md) (Chinese).
 

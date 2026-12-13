@@ -301,10 +301,14 @@ go run . -addr 127.0.0.1:28080 -qbit http://127.0.0.1:18999 \
 curl -s -H "X-Token: $TOKEN" "http://127.0.0.1:18099/api/audit?refresh=1" \
   | jq '{total,ok,partial,zombie,zombieBytes}'
 
-# 取当前令牌（文件来源）
-qbitfm -print-token                            # 二进制安装
-docker exec qbitfm /app/qbitfm -print-token    # 容器
+# 取当前令牌（忘了令牌时用这个；环境变量来源也会打印）
+qbitfm -print-token                          # 二进制 / systemd
+docker exec qbitfm /qbitfm -print-token      # Docker（容器名按实际替换）
+/var/apps/qbitfm/cmd/token                   # 飞牛 FPK
 ```
+
+> 未登录时登录框会直接告诉你「在哪台机器上执行哪条命令」。
+> 容器镜像基于 `FROM scratch`，**没有 shell**：只能 `docker exec <容器> /qbitfm …`，`docker exec -it … sh` 会失败。
 
 完整响应结构见 [`docs/API.md`](docs/API.md)；鉴权/会话/轮换与威胁模型见 [`docs/AUTH.md`](docs/AUTH.md)。
 

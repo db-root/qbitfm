@@ -250,9 +250,9 @@ docker logs --tail 3 qbitfm | tail -1
 
 | 形态 | CONFIG_FILE | 令牌文件 | 首次取令牌 | 轮换 |
 |---|---|---|---|---|
-| 二进制 / systemd | `$XDG_CONFIG_HOME/qbitfm/config.json` 或 `~/.config/qbitfm/config.json` | 同目录 `token` | 启动日志；或 `qbitfm -print-token` | 界面；或 `-rotate-token` + 重启 |
-| Docker | `/config/qbitfm.json`（`/config` 是可写卷） | `/config/token` | `docker logs qbitfm`；或 `docker exec qbitfm /app/qbitfm -print-token` | 界面（推荐）；或 `-rotate-token` + 重启容器 |
-| 飞牛 FPK | `/var/apps/qbitfm/etc/qbitfm.json`（`etc` → `/vol1/@appconf/qbitfm`） | `/var/apps/qbitfm/etc/token` → 落在 `@appconf`，升级保留 | 应用日志 `@appdata/logs/qbitfm.log`；或 `-print-token` | 界面；或 `-rotate-token` + 重启应用 |
+| 二进制 / systemd | `$XDG_CONFIG_HOME/qbitfm/config.json` 或 `~/.config/qbitfm/config.json` | 同目录 `token` | 启动日志；`qbitfm -print-token`（env 来源也打印） | 界面；或 `-rotate-token` + 重启 |
+| Docker | `/config/qbitfm.json`（`/config` 是可写卷） | `/config/token` | `docker logs qbitfm`；`docker exec qbitfm /qbitfm -print-token`（镜像无 shell，别 `docker exec sh`） | 界面（推荐）；或 `-rotate-token` + 重启容器 |
+| 飞牛 FPK | `/var/apps/qbitfm/etc/qbitfm.json`（`etc` → `/vol1/@appconf/qbitfm`） | `/var/apps/qbitfm/etc/token` → 落在 `@appconf`，升级保留 | 应用日志 `@appdata/logs/qbitfm.log`；`/var/apps/qbitfm/cmd/token` | 界面；或 `-rotate-token` + 重启应用 |
 
 > FPK 的启动参数固定为 `-addr 0.0.0.0:18099 -config /var/apps/qbitfm/etc/qbitfm.json`，**不要设 `TOKEN` 环境变量**——否则界面轮换会被判成「env 只读」。
 
@@ -312,7 +312,7 @@ docker compose up -d
 ## 部署后验收清单（逐项打勾）
 
 ~~~bash
-TOKEN=$(docker exec qbitfm /app/qbitfm -print-token | sed -n 's/^令牌：//p')
+TOKEN=$(docker exec qbitfm /qbitfm -print-token | sed -n 's/^令牌：//p')
 
 curl -s http://127.0.0.1:18099/healthz                                     # 期望 ok
 curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18099/api/audit      # 期望 403（鉴权生效）
@@ -346,8 +346,8 @@ docker compose up -d             # 改过环境变量后必须重建容器
 **找回 / 轮换 TOKEN**：
 
 ```bash
-docker exec qbitfm /app/qbitfm -print-token     # 打印来源与令牌（仅文件来源打印值）
-docker exec qbitfm /app/qbitfm -rotate-token    # 生成新令牌写盘（需重启容器生效）
+docker exec qbitfm /qbitfm -print-token     # 打印来源、令牌值与用法（env / 文件来源都打印）
+docker exec qbitfm /qbitfm -rotate-token    # 生成新令牌写盘（需重启容器生效）
 docker compose restart qbitfm
 ```
 
