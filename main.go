@@ -1836,6 +1836,15 @@ func handleTokenRotateAPI(w http.ResponseWriter, r *http.Request) {
 		}
 		nextTok = t
 	}
+	// 护栏：把别处的密钥（qBittorrent 密码）粘成访问令牌是很常见的失误，
+	// 一旦写盘，qbit 密码就会变成 token 文件内容、甚至出现在 URL 里。
+	if _, _, qPass, _ := connNow(); qPass != "" && constantTimeEqual(nextTok, qPass) {
+		writeJSON(w, http.StatusBadRequest, map[string]any{
+			"error": "新令牌不能与 qBittorrent 密码相同（很可能是粘贴错了）",
+			"code":  "same_as_qbit_pass",
+		})
+		return
+	}
 	path, err := writeTokenFile(cfg.configFile, nextTok)
 	if err != nil {
 		// 磁盘只读/权限不足：如实报错，内存里继续用旧令牌（不能让用户以为换成功了）

@@ -642,3 +642,27 @@ func TestTokenPrintCommand(t *testing.T) {
 		t.Fatalf("FPK 形态应给包内 cmd/token，得到 %q", got)
 	}
 }
+
+// 把 qBittorrent 密码粘成新令牌必须被拒绝：否则密码会落进 token 文件、甚至进 URL。
+func TestTokenRotateRejectsQbitPassword(t *testing.T) {
+	cfgPath := testEnv(t, "old-token")
+	setConn("http://127.0.0.1:10001", "admin", "qb-secret-pass", "file")
+	defer setConn("", "", "", "env")
+
+	if _, err := writeTokenFile(cfgPath, "old-token"); err != nil {
+		t.Fatal(err)
+	}
+	mux := newMux()
+	body := strings.NewReader(`{"currentToken":"old-token","newToken":"qb-secret-pass"}`)
+	req := httptest.NewRequest(http.MethodPost, "/api/token/rotate", body)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Token", "old-token")
+	w := doReq(mux, req)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("与 qbit 密码相同的令牌应 400，得到 %d：%s", w.Code, w.Body.String())
+	}
+	b, _ := os.ReadFile(tokenFilePath(cfgPath))
+	if strings.TrimSpace(string(b)) != "old-token" {
+		t.Fatalf("被拒绝时不得写盘，文件为 %q", string(b))
+	}
+}
