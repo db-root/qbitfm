@@ -186,8 +186,9 @@
   .cfg{max-width:560px}
   .cfg .field{margin-bottom:12px}
   .cfg .field>label{display:block;font-size:12px;color:var(--dim);margin-bottom:4px}
-  .cfg input[type=text],.cfg input[type=password]{width:100%;background:var(--input-bg);border:1px solid var(--modal-bd);color:var(--fg);border-radius:8px;padding:8px 10px;font-size:13px;outline:none}
-  .cfg input[type=text]:focus,.cfg input[type=password]:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--focus-ring)}
+  .cfg input[type=text],.cfg input[type=password],.cfg input[type=number],.cfg textarea{width:100%;background:var(--input-bg);border:1px solid var(--modal-bd);color:var(--fg);border-radius:8px;padding:8px 10px;font-size:13px;outline:none;font-family:inherit}
+  .cfg textarea{resize:vertical;min-height:44px}
+  .cfg input[type=text]:focus,.cfg input[type=password]:focus,.cfg input[type=number]:focus,.cfg textarea:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--focus-ring)}
   .cfg input:disabled{opacity:.5;cursor:not-allowed}
   .cfg input::placeholder{color:var(--ph)}
   .cfg .meta{background:var(--detail-bg);border:1px solid var(--code-bd);border-radius:8px;padding:9px 11px;font-size:12px;color:var(--dim);line-height:1.8;word-break:break-all}
@@ -313,8 +314,28 @@
       <input id="cfgPass" type="password" placeholder="已设置，留空表示不修改" data-i18n-ph="cfgPassPhSet" autocomplete="new-password">
       <label class="chkline"><input type="checkbox" id="cfgClear"><span data-i18n="cfgClearLabel">清空密码并改用 IP 白名单（用户名一并清空）</span></label>
     </div>
+    <div class="field">
+      <label for="cfgListen" data-i18n="cfgListenLabel">监听地址（改完需要重启进程才生效）</label>
+      <input id="cfgListen" type="text" placeholder="0.0.0.0:18099" autocomplete="off" spellcheck="false">
+    </div>
+    <div class="field">
+      <label for="cfgPathMap" data-i18n="cfgPathMapLabel">路径映射（每行一个 本地路径=容器内路径，留空=不映射）</label>
+      <textarea id="cfgPathMap" rows="2" placeholder="/vol2/1000/qbit=/data/qbit" spellcheck="false"></textarea>
+    </div>
+    <div class="field">
+      <label for="cfgTTL" data-i18n="cfgTTLLabel">会话有效期（例如 168h）</label>
+      <input id="cfgTTL" type="text" placeholder="168h" autocomplete="off" spellcheck="false">
+    </div>
+    <div class="field">
+      <label for="cfgGrace" data-i18n="cfgGraceLabel">旧令牌宽限期（例如 10m）</label>
+      <input id="cfgGrace" type="text" placeholder="10m" autocomplete="off" spellcheck="false">
+    </div>
+    <div class="field">
+      <label for="cfgTimeout" data-i18n="cfgTimeoutLabel">访问 qBittorrent 超时（秒）</label>
+      <input id="cfgTimeout" type="number" min="1" max="3600" placeholder="30" autocomplete="off">
+    </div>
     <div class="meta">
-      <span data-i18n="cfgMetaSource">配置来源：</span><b id="cfgSource">-</b> · <span data-i18n="cfgMetaPath">配置文件：</span><b id="cfgPath">-</b><br>
+      <span data-i18n="cfgMetaPath">配置文件：</span><b id="cfgPath">-</b><br>
       <span data-i18n="cfgMetaToken">访问令牌：</span><b id="cfgToken">-</b> <span class="dim" data-i18n="cfgMetaTokenNote">（来源见下）</span><br>
       <span data-i18n="cfgMetaTokenSrc">令牌来源：</span><b id="cfgTokenSrc">-</b>
       <div class="dim" id="cfgTokenPath"></div>
@@ -340,6 +361,7 @@
       </div>
     </div>
     <div class="ro" id="rotRO"></div>
+    <div class="ro" id="cfgErr"></div>
     <div class="ro" id="cfgRO"></div>
     <div class="res" id="cfgRes"></div>
     <div class="mActions">
@@ -482,7 +504,6 @@ const I18N = {
     tokenOk: '登录',
     loginNeeded: '请先登录',
     loginHintFile: '令牌保存在 {path}（权限 0600）；首次安装自动生成的令牌也会打印在启动日志里。',
-    loginHintEnv: '令牌由部署时设置的 TOKEN 环境变量提供。',
     loginHintCmd: '在服务器上执行 {cmd} 可直接打印',
     loginHintTemp: '令牌未能写入磁盘，只存在于本次启动日志里，重启后会变化。',
     loginHintNone: '当前没有可用的访问令牌（鉴权未启用）。',
@@ -496,12 +517,10 @@ const I18N = {
     cfgPassPhSet: '已设置，留空表示不修改',
     cfgPassPhUnset: '未设置（当前按 IP 白名单访问）',
     cfgClearLabel: '清空密码并改用 IP 白名单（用户名一并清空）',
-    cfgMetaSource: '配置来源：',
     cfgMetaPath: '配置文件：',
     cfgMetaToken: '访问令牌：',
     cfgMetaTokenNote: '（来源见下）',
     cfgMetaTokenSrc: '令牌来源：',
-    tokenSrcEnv: 'TOKEN 环境变量（界面只读，不可在此修改）',
     tokenSrcFile: '令牌文件（可在下方轮换）',
     tokenSrcTemp: '临时令牌（未能落盘，重启后会变，无法轮换）',
     tokenSrcNone: '未启用（令牌生成失败）',
@@ -525,11 +544,19 @@ const I18N = {
     cfgBusy: '请求中…',
     cfgReading: '读取配置中…',
     cfgReadFail: '读取配置失败：{msg}',
-    cfgSourceFile: '配置文件',
-    cfgSourceEnv: '环境变量',
     cfgTokenOn: '已启用',
     cfgTokenOff: '未启用',
-    cfgRO: '配置目录只读：{reason}。这里只能测试连接；要能保存，请给容器挂载可写目录并设置 CONFIG_FILE。',
+    cfgRO: '配置目录只读：{reason}。这里只能测试连接；要能保存，请给容器挂载一个可写目录（配置与令牌都写在它下面）。',
+    cfgListenLabel: '监听地址（改完需要重启进程才生效）',
+    cfgPathMapLabel: '路径映射（每行一个 本地路径=容器内路径，留空=不映射）',
+    cfgTTLLabel: '会话有效期（例如 168h）',
+    cfgGraceLabel: '旧令牌宽限期（例如 10m）',
+    cfgTimeoutLabel: '访问 qBittorrent 超时（秒）',
+    cfgNeedListen: '监听地址不能为空，格式如 0.0.0.0:18099',
+    cfgNeedDuration: '有效期/宽限期要写成 168h、10m、30s 这种形式',
+    cfgNeedTimeout: '超时需在 1..3600 秒之间',
+    cfgRestartHint: '监听地址已改：重启进程后生效',
+    cfgErrPrefix: '配置文件有问题：{msg}',
     cfgROFallback: '不可写',
     cfgNeedUrl: '请先填 qBittorrent 地址',
     cfgTesting: '测试中…',
@@ -653,7 +680,6 @@ const I18N = {
     tokenOk: 'Sign in',
     loginNeeded: 'Please sign in first',
     loginHintFile: 'The token is stored in {path} (mode 0600); a token generated on first run is also printed in the startup log.',
-    loginHintEnv: 'The token comes from the TOKEN environment variable set at deploy time.',
     loginHintCmd: 'Run {cmd} on the server to print it',
     loginHintTemp: 'The token could not be persisted and only exists in this run\'s log; it changes after a restart.',
     loginHintNone: 'No access token is available (authentication is disabled).',
@@ -667,12 +693,10 @@ const I18N = {
     cfgPassPhSet: 'Already set — leave blank to keep',
     cfgPassPhUnset: 'Not set (using IP whitelist)',
     cfgClearLabel: 'Clear password and use the IP whitelist (username is cleared too)',
-    cfgMetaSource: 'Config source: ',
     cfgMetaPath: 'Config file: ',
     cfgMetaToken: 'Access token: ',
     cfgMetaTokenNote: '(source below)',
     cfgMetaTokenSrc: 'Token source: ',
-    tokenSrcEnv: 'TOKEN environment variable (read-only here)',
     tokenSrcFile: 'token file (rotatable below)',
     tokenSrcTemp: 'temporary token (not persisted, changes on restart, not rotatable)',
     tokenSrcNone: 'disabled (token generation failed)',
@@ -696,11 +720,19 @@ const I18N = {
     cfgBusy: 'Requesting…',
     cfgReading: 'Reading configuration…',
     cfgReadFail: 'Failed to read configuration: {msg}',
-    cfgSourceFile: 'config file',
-    cfgSourceEnv: 'environment variable',
     cfgTokenOn: 'enabled',
     cfgTokenOff: 'disabled',
-    cfgRO: 'Config directory is read-only: {reason}. Only connection tests work here; to save, mount a writable directory and set CONFIG_FILE.',
+    cfgRO: 'Config directory is read-only: {reason}. Only connection tests work here; to save, mount a writable directory (config and token both live there).',
+    cfgListenLabel: 'Listen address (needs a restart to take effect)',
+    cfgPathMapLabel: 'Path map (one "local=remote" per line, empty = no mapping)',
+    cfgTTLLabel: 'Session TTL (e.g. 168h)',
+    cfgGraceLabel: 'Old-token grace (e.g. 10m)',
+    cfgTimeoutLabel: 'qBittorrent request timeout (seconds)',
+    cfgNeedListen: 'Listen address is required, e.g. 0.0.0.0:18099',
+    cfgNeedDuration: 'Use a duration like 168h, 10m or 30s',
+    cfgNeedTimeout: 'Timeout must be between 1 and 3600 seconds',
+    cfgRestartHint: 'Listen address changed: restart the process to apply',
+    cfgErrPrefix: 'Config file problem: {msg}',
     cfgROFallback: 'not writable',
     cfgNeedUrl: 'Please fill in the qBittorrent address first',
     cfgTesting: 'Testing…',
@@ -799,7 +831,6 @@ function tokenHintText(){
   const cmdTip = s.tokenPrintCmd ? ' · ' + t('loginHintCmd', {cmd: s.tokenPrintCmd}) : '';
   switch(s.tokenSource){
     case 'file': return t('loginHintFile', {path: s.tokenPath || t('loginHintPathUnknown')}) + cmdTip;
-    case 'env': return t('loginHintEnv') + cmdTip;
     case 'temp': return t('loginHintTemp');
     default: return t('loginHintNone');
   }
@@ -1657,12 +1688,21 @@ function fillCfg(c){
   $('#cfgPass').value = '';
   $('#cfgPass').placeholder = c.hasPass ? t('cfgPassPhSet') : t('cfgPassPhUnset');
   $('#cfgClear').checked = false;
-  $('#cfgSource').textContent = c.source === 'file' ? t('cfgSourceFile') : t('cfgSourceEnv');
   $('#cfgPath').textContent = c.configPath || '-';
+  $('#cfgListen').value = c.listen || '';
+  $('#cfgPathMap').value = pmToLines(c.pathMap);
+  $('#cfgTTL').value = c.sessionTTL || '';
+  $('#cfgGrace').value = c.rotateGrace || '';
+  $('#cfgTimeout').value = c.timeoutSeconds || '';
+  const cfgErr = $('#cfgErr');
+  if(cfgErr){
+    cfgErr.style.display = c.configError ? 'block' : 'none';
+    cfgErr.textContent = c.configError ? t('cfgErrPrefix', {msg: c.configError}) : '';
+  }
   $('#cfgToken').textContent = c.tokenEnabled ? t('cfgTokenOn') : t('cfgTokenOff');
   fillTokenMeta();
   const ro = !c.canWrite;
-  ['#cfgUrl', '#cfgUser', '#cfgPass', '#cfgClear'].forEach(s => { $(s).disabled = ro; });
+  ['#cfgUrl', '#cfgUser', '#cfgPass', '#cfgClear', '#cfgListen', '#cfgPathMap', '#cfgTTL', '#cfgGrace', '#cfgTimeout'].forEach(s => { $(s).disabled = ro; });
   $('#cfgSave').disabled = ro;
   $('#cfgSave').style.display = ro ? 'none' : '';
   $('#cfgRO').style.display = ro ? 'block' : 'none';
@@ -1673,14 +1713,13 @@ function fillCfg(c){
 
 function tokenSourceLabel(){
   switch((SESSION && SESSION.tokenSource) || 'none'){
-    case 'env': return t('tokenSrcEnv');
     case 'file': return t('tokenSrcFile');
     case 'temp': return t('tokenSrcTemp');
     default: return t('tokenSrcNone');
   }
 }
 
-// 令牌来源 + 轮换面板：env 来源只读，文案必须说清「由 TOKEN 环境变量提供，界面不可修改」。
+// 令牌来源 + 轮换面板：只有「令牌文件」来源可轮换；临时/未启用要说明卡在哪。
 function fillTokenMeta(){
   $('#cfgTokenSrc').textContent = tokenSourceLabel();
   $('#cfgTokenPath').textContent = (SESSION && SESSION.tokenPath) ? t('tokenPath', {path: SESSION.tokenPath}) : '';
@@ -1726,13 +1765,50 @@ async function rotateToken(){
   }
 }
 
+// pmToLines / linesToPm：界面用「每行一个 from=to」编辑 pathMap，接口用对象 {from:to}。
+function pmToLines(pm){
+  if(!pm || typeof pm !== 'object') return '';
+  return Object.keys(pm).map(k => k + '=' + pm[k]).join('\n');
+}
+
+function linesToPm(text){
+  const out = {};
+  (text || '').split('\n').forEach(line => {
+    line = line.trim();
+    if(!line) return;
+    const i = line.indexOf('=');
+    if(i <= 0) return;
+    const from = line.slice(0, i).trim();
+    if(!from) return;
+    out[from] = line.slice(i + 1).trim();
+  });
+  return out;
+}
+
+const DUR_RE = /^\d+(\.\d+)?(ns|us|µs|ms|s|m|h)$/;
+
 function cfgPayload(){
   return {
     qbitUrl: $('#cfgUrl').value.trim(),
     qbitUser: $('#cfgUser').value.trim(),
     qbitPass: $('#cfgPass').value,
-    clearPass: $('#cfgClear').checked
+    clearPass: $('#cfgClear').checked,
+    listen: $('#cfgListen').value.trim(),
+    pathMap: linesToPm($('#cfgPathMap').value),
+    sessionTTL: $('#cfgTTL').value.trim(),
+    rotateGrace: $('#cfgGrace').value.trim(),
+    timeoutSeconds: parseInt($('#cfgTimeout').value, 10)
   };
+}
+
+// 校验规则与后端保持一致：先在前端挡一道，省一次往返（后端仍会严格校验）。
+function cfgValidate(p){
+  if(!p.listen) return t('cfgNeedListen');
+  if(p.listen.indexOf(':') < 0) return t('cfgNeedListen');
+  if(p.sessionTTL && !DUR_RE.test(p.sessionTTL)) return t('cfgNeedDuration');
+  if(p.rotateGrace && !DUR_RE.test(p.rotateGrace)) return t('cfgNeedDuration');
+  if(!(p.timeoutSeconds >= 1 && p.timeoutSeconds <= 3600)) return t('cfgNeedTimeout');
+  return '';
 }
 
 function cfgClose(){
@@ -1771,17 +1847,23 @@ async function cfgSave(){
   const p = cfgPayload();
   if(!p.qbitUrl) return cfgRes(t('cfgNeedUrl'), false);
   if(p.clearPass && p.qbitPass) return cfgRes(t('cfgClearConflict'), false);
+  const bad = cfgValidate(p);
+  if(bad) return cfgRes(bad, false);
   cfgSetBusy(true);
   cfgRes(t('cfgSaving'));
   try {
     const r = await api('/api/config', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(p)});
     // 局部变量不能叫 t：会遮蔽 i18n 的 t()。这里叫 tg（test result）
     const tg = (r && r.test) || {};
+    // listen 改了要重启才生效：后端如实回 restartRequired，这里明确提示，绝不假装已生效。
+    const restart = !!(r && r.restartRequired);
     $('#cfgModal').hidden = true;
     if(tg.ok){
-      toast(t('cfgSaved', {v: (tg.version || t('cfgUnknownVersion')), n: (tg.torrents == null ? '?' : tg.torrents)}));
+      toast(t('cfgSaved', {v: (tg.version || t('cfgUnknownVersion')), n: (tg.torrents == null ? '?' : tg.torrents)})
+        + (restart ? '　' + t('cfgRestartHint') : ''));
     } else {
-      toast(t('cfgSavedTestFail', {msg: (tg.message || t('cfgUnknown'))}), true);
+      toast(t('cfgSavedTestFail', {msg: (tg.message || t('cfgUnknown'))})
+        + (restart ? '　' + t('cfgRestartHint') : ''), true);
     }
     await load(true); // 保存成功后自动重扫一次
   } catch(e){

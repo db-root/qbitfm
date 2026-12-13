@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -8,23 +9,55 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 )
 
 var tokenHexRe = regexp.MustCompile("^[0-9a-f]{32}$")
 
-// 显式 TOKEN 永远优先，而且不会被写进任何文件（避免把用户设的密钥落盘）。
-func TestResolveTokenExplicitWins(t *testing.T) {
+// 令牌只来自令牌文件：环境变量里放什么都不会被程序采用（去环境变量改造的核心保证）。
+func TestResolveTokenIgnoresEnv(t *testing.T) {
+	// 把历史用过的环境变量全部塞上"应该被忽略"的值
+	for _, k := range []string{"TOKEN", "QBIT_URL", "QBIT_USER", "QBIT_PASS", "LISTEN_ADDR",
+		"PATH_MAP", "CONFIG_FILE", "SESSION_TTL", "TOKEN_ROTATE_GRACE"} {
+		t.Setenv(k, "env-should-be-ignored")
+	}
 	dir := t.TempDir()
 	cfgPath := filepath.Join(dir, "qbitfm.json")
-	tok, src := resolveToken("  my-fixed-token  ", cfgPath)
-	if tok != "my-fixed-token" {
-		t.Fatalf("显式 token 应原样生效，得到 %q", tok)
-	}
-	if src != "env" {
-		t.Fatalf("来源应为 env，得到 %q", src)
-	}
 	if _, err := os.Stat(filepath.Join(dir, tokenFileName)); !os.IsNotExist(err) {
-		t.Fatalf("显式 token 不应落盘，err=%v", err)
+		t.Fatalf("前置条件：令牌文件本不该存在，err=%v", err)
+	}
+	tok, src := resolveToken(cfgPath)
+	if tok == "env-should-be-ignored" {
+		t.Fatal("令牌绝不能来自环境变量（TOKEN）")
+	}
+	if !tokenHexRe.MatchString(tok) {
+		t.Fatalf("应生成 32 位十六进制令牌，得到 %q", tok)
+	}
+	if !strings.HasPrefix(src, "generated:") {
+		t.Fatalf("来源应为 generated:，得到 %q", src)
+	}
+	// 配置文件不参与令牌生成，也不该被顺手创建
+	if _, err := os.Stat(cfgPath); !os.IsNotExist(err) {
+		t.Fatalf("解析令牌不应创建配置文件，err=%v", err)
+	}
+}
+
+// env 这个来源枚举值已被彻底删除：历史值一律归为 none，不会再出现 env 分支。
+func TestTokenSourceKindHasNoEnv(t *testing.T) {
+	if got := tokenSourceKind("env"); got != "none" {
+		t.Fatalf("tokenSourceKind(\"env\") 应为 none，得到 %q", got)
+	}
+	cases := map[string]string{
+		"file:/config/token":      "file",
+		"generated:/config/token": "file",
+		"generated-temp":          "temp",
+		"none":                    "none",
+		"":                        "none",
+	}
+	for src, want := range cases {
+		if got := tokenSourceKind(src); got != want {
+			t.Fatalf("tokenSourceKind(%q) = %q，应为 %q", src, got, want)
+		}
 	}
 }
 
@@ -32,7 +65,7 @@ func TestResolveTokenExplicitWins(t *testing.T) {
 func TestResolveTokenGeneratesAndPersists(t *testing.T) {
 	dir := t.TempDir()
 	cfgPath := filepath.Join(dir, "qbitfm.json")
-	tok, src := resolveToken("", cfgPath)
+	tok, src := resolveToken(cfgPath)
 	if !tokenHexRe.MatchString(tok) {
 		t.Fatalf("自动令牌应为 32 位十六进制，得到 %q", tok)
 	}
@@ -54,7 +87,7 @@ func TestResolveTokenGeneratesAndPersists(t *testing.T) {
 	if string(b) != tok+"\n" {
 		t.Fatalf("文件内容应为令牌+换行，得到 %q", string(b))
 	}
-	again, src2 := resolveToken("", cfgPath)
+	again, src2 := resolveToken(cfgPath)
 	if again != tok {
 		t.Fatalf("重启后应复用同一令牌：%q != %q", again, tok)
 	}
@@ -67,7 +100,7 @@ func TestResolveTokenGeneratesAndPersists(t *testing.T) {
 func TestResolveTokenUnwritableFallsBack(t *testing.T) {
 	dir := t.TempDir()
 	cfgPath := filepath.Join(dir, "missing-subdir", "qbitfm.json")
-	tok, src := resolveToken("", cfgPath)
+	tok, src := resolveToken(cfgPath)
 	if src != "generated-temp" {
 		t.Fatalf("来源应为 generated-temp，得到 %q", src)
 	}
@@ -84,7 +117,7 @@ func TestResolveTokenEmptyFileRegenerates(t *testing.T) {
 	if err := os.WriteFile(path, []byte("   \n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	tok, src := resolveToken("", cfgPath)
+	tok, src := resolveToken(cfgPath)
 	if !tokenHexRe.MatchString(tok) {
 		t.Fatalf("应重新生成 32 位令牌，得到 %q", tok)
 	}
@@ -138,6 +171,268 @@ func TestAuthOK(t *testing.T) {
 	}
 }
 
+// ---------------- 配置文件：唯一配置来源 ----------------
+
+// 首次启动（文件不存在）：程序要主动生成一份带默认值的配置文件，含 qbit 字段、权限 0600。
+func TestLoadConfigCreatesDefaultFile(t *testing.T) {
+	saved := cfg
+	defer func() { cfg = saved }()
+
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "qbitfm.json")
+	loadConfig(cfgPath)
+
+	fi, err := os.Stat(cfgPath)
+	if err != nil {
+		t.Fatalf("首次启动应生成配置文件：%v", err)
+	}
+	if perm := fi.Mode().Perm(); perm != 0o600 {
+		t.Fatalf("配置文件权限应为 0600，得到 %o", perm)
+	}
+	var raw map[string]any
+	b, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(b, &raw); err != nil {
+		t.Fatalf("生成的配置文件应是合法 JSON：%v", err)
+	}
+	for _, k := range []string{"listen", "qbitUrl", "qbitUser", "qbitPass", "pathMap",
+		"sessionTTL", "rotateGrace", "timeoutSeconds"} {
+		if _, ok := raw[k]; !ok {
+			t.Fatalf("生成的配置文件应含字段 %q，实际 %v", k, raw)
+		}
+	}
+	if cfg.configError != "" {
+		t.Fatalf("首次生成不该产生 configError，得到 %q", cfg.configError)
+	}
+	if cfg.addr != defaultListenAddr() || cfg.qbit != defaultQbitURL {
+		t.Fatalf("默认值不对：addr=%q qbit=%q", cfg.addr, cfg.qbit)
+	}
+	if cfg.timeout != defaultTimeoutSeconds*time.Second {
+		t.Fatalf("默认超时应为 %ds，得到 %s", defaultTimeoutSeconds, cfg.timeout)
+	}
+}
+
+// 配置文件不存在且目录不可写：启动照常，但要在 configError / 日志里说清后果。
+func TestLoadConfigCreateFailureReported(t *testing.T) {
+	saved := cfg
+	defer func() { cfg = saved }()
+
+	dir := t.TempDir()
+	// 只读目录（0500）：文件不存在、也写不进去 → 走「无法创建」分支
+	ro := filepath.Join(dir, "ro")
+	if err := os.Mkdir(ro, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Chmod(ro, 0o700) }()
+	loadConfig(filepath.Join(ro, "qbitfm.json"))
+	if cfg.configError == "" {
+		t.Fatal("创建失败必须写进 configError（界面可见），不能悄悄只用内存默认值")
+	}
+	if !strings.Contains(cfg.configError, "无法创建") {
+		t.Fatalf("configError 应说明无法创建，得到 %q", cfg.configError)
+	}
+	if cfg.qbit != defaultQbitURL {
+		t.Fatalf("创建失败时仍应能用默认值起服务，qbit=%q", cfg.qbit)
+	}
+}
+
+// 配置文件读回：所有字段都从文件来（listen / qbit / pathMap / TTL / 超时）。
+func TestLoadConfigReadsAllFields(t *testing.T) {
+	saved := cfg
+	defer func() { cfg = saved }()
+
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "qbitfm.json")
+	body := `{
+  "listen": "0.0.0.0:19099",
+  "qbitUrl": "http://10.0.0.2:10001/",
+  "qbitUser": "admin",
+  "qbitPass": "s3cret",
+  "pathMap": {"/vol2/1000/qbit": "/data/qbit"},
+  "sessionTTL": "1h",
+  "rotateGrace": "2m",
+  "timeoutSeconds": 7
+}`
+	if err := os.WriteFile(cfgPath, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	loadConfig(cfgPath)
+
+	if cfg.addr != "0.0.0.0:19099" {
+		t.Fatalf("listen 应来自配置文件，得到 %q", cfg.addr)
+	}
+	if cfg.qbit != "http://10.0.0.2:10001" {
+		t.Fatalf("qbitUrl 应来自配置文件且去掉尾部斜杠，得到 %q", cfg.qbit)
+	}
+	if cfg.user != "admin" || cfg.pass != "s3cret" {
+		t.Fatalf("qbit 账号密码应来自配置文件，得到 %q/%q", cfg.user, cfg.pass)
+	}
+	if got := cfg.pathMap["/vol2/1000/qbit"]; got != "/data/qbit" {
+		t.Fatalf("pathMap 应来自配置文件，得到 %v", cfg.pathMap)
+	}
+	if cfg.sessionTTL != time.Hour || cfg.rotateGrace != 2*time.Minute {
+		t.Fatalf("TTL/宽限期应来自配置文件，得到 %s/%s", cfg.sessionTTL, cfg.rotateGrace)
+	}
+	if cfg.timeout != 7*time.Second {
+		t.Fatalf("timeoutSeconds 应来自配置文件，得到 %s", cfg.timeout)
+	}
+	if cfg.configError != "" {
+		t.Fatalf("正常配置不该有 configError，得到 %q", cfg.configError)
+	}
+}
+
+// 坏 JSON：启动照常（用默认值），但 configError 必须如实说明。
+func TestLoadConfigBadJSON(t *testing.T) {
+	saved := cfg
+	defer func() { cfg = saved }()
+
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "qbitfm.json")
+	if err := os.WriteFile(cfgPath, []byte("{ this is not json "), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	loadConfig(cfgPath)
+
+	if cfg.configError == "" || !strings.Contains(cfg.configError, "不是合法 JSON") {
+		t.Fatalf("坏 JSON 应写进 configError，得到 %q", cfg.configError)
+	}
+	if cfg.addr != defaultListenAddr() || cfg.qbit != defaultQbitURL {
+		t.Fatalf("坏 JSON 时应退回默认值，得到 addr=%q qbit=%q", cfg.addr, cfg.qbit)
+	}
+	// 坏文件绝不能被程序覆盖（用户还要照着修），这里只做断言不做写入
+	b, err := os.ReadFile(cfgPath)
+	if err != nil || string(b) != "{ this is not json " {
+		t.Fatalf("坏配置文件不应被改写，file=%q err=%v", string(b), err)
+	}
+}
+
+// 未知字段：忽略但要在读到的未知字段列表里（启动日志用它提示拼写错误）。
+func TestReadConfigDocUnknownFields(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "qbitfm.json")
+	body := `{"qbitUrl":"http://127.0.0.1:10001","lissten":"0.0.0.0:1","token":"nope"}`
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	doc, unknown, err := readConfigDoc(path)
+	if err != nil {
+		t.Fatalf("未知字段不该报错：%v", err)
+	}
+	if doc.QbitURL != "http://127.0.0.1:10001" {
+		t.Fatalf("已知字段应照常解析，得到 %+v", doc)
+	}
+	if len(unknown) != 2 || unknown[0] != "lissten" || unknown[1] != "token" {
+		t.Fatalf("未知字段应为 [lissten token]，得到 %v", unknown)
+	}
+}
+
+// pathMap 两种写法：对象（推荐）与字符串数组（兼容 0.8.0 及更早）。
+func TestPathMapForms(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+		want map[string]string
+	}{
+		{"对象", `{"pathMap":{"/a":"/b","/c/":"/d/"}}`, map[string]string{"/a": "/b", "/c/": "/d/"}},
+		{"字符串数组", `{"pathMap":["/a=/b","/c/=/d/"]}`, map[string]string{"/a": "/b", "/c/": "/d/"}},
+		{"逗号串", `{"pathMap":"/a=/b,/c/=/d/"}`, map[string]string{"/a": "/b", "/c/": "/d/"}},
+		{"空对象", `{"pathMap":{}}`, map[string]string{}},
+		{"null", `{"pathMap":null}`, map[string]string{}},
+	}
+	for _, c := range cases {
+		var doc configDoc
+		if err := json.Unmarshal([]byte(c.body), &doc); err != nil {
+			t.Fatalf("%s：解析失败 %v", c.name, err)
+		}
+		if len(doc.PathMap) != len(c.want) {
+			t.Fatalf("%s：得到 %v，应为 %v", c.name, doc.PathMap, c.want)
+		}
+		for k, v := range c.want {
+			if doc.PathMap[k] != v {
+				t.Fatalf("%s：得到 %v，应为 %v", c.name, doc.PathMap, c.want)
+			}
+		}
+	}
+}
+
+// 缺字段 / 坏字段：缺的用默认值，坏的记问题（不阻断启动）。
+func TestConfigFromDocDefaultsAndProblems(t *testing.T) {
+	// 全空 = 全默认
+	c, prob := configFromDoc(configDoc{})
+	if prob != "" {
+		t.Fatalf("空配置不该有问题，得到 %q", prob)
+	}
+	if c.addr != defaultListenAddr() || c.qbit != defaultQbitURL ||
+		c.sessionTTL != defaultSessionTTL || c.rotateGrace != defaultRotateGrace ||
+		c.timeout != defaultTimeoutSeconds*time.Second {
+		t.Fatalf("空配置应等于内置默认值，得到 %+v", c)
+	}
+
+	// 坏 listen / 坏时长 / 越界超时：各自保留默认值并报问题
+	c, prob = configFromDoc(configDoc{
+		Listen:         "not-a-host-port",
+		SessionTTL:     "7days",
+		RotateGrace:    "-1m",
+		TimeoutSeconds: maxTimeoutSeconds + 1,
+	})
+	if c.addr != defaultListenAddr() {
+		t.Fatalf("坏 listen 应退回默认，得到 %q", c.addr)
+	}
+	if c.sessionTTL != defaultSessionTTL || c.rotateGrace != defaultRotateGrace {
+		t.Fatalf("坏时长应退回默认，得到 %s/%s", c.sessionTTL, c.rotateGrace)
+	}
+	if c.timeout != defaultTimeoutSeconds*time.Second {
+		t.Fatalf("越界超时应退回默认，得到 %s", c.timeout)
+	}
+	if strings.Count(prob, "；") < 3 {
+		t.Fatalf("四个坏字段应各自报问题，得到 %q", prob)
+	}
+}
+
+// 写盘 → 读回：文件是唯一真相，重启后值仍来自文件。
+func TestWriteConfigFileRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "sub", "qbitfm.json")
+	doc := configDoc{
+		Listen:         "0.0.0.0:18099",
+		QbitURL:        "http://192.168.1.5:10001",
+		QbitUser:       "admin",
+		QbitPass:       "pw",
+		PathMap:        pathMapJSON{"/vol2/1000/qbit": "/data/qbit"},
+		SessionTTL:     "168h",
+		RotateGrace:    "10m",
+		TimeoutSeconds: 30,
+	}
+	if err := writeConfigFile(path, doc); err != nil {
+		t.Fatalf("写配置文件失败：%v", err)
+	}
+	fi, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if perm := fi.Mode().Perm(); perm != 0o600 {
+		t.Fatalf("配置文件权限应为 0600，得到 %o", perm)
+	}
+	got, unknown, err := readConfigDoc(path)
+	if err != nil {
+		t.Fatalf("读回失败：%v", err)
+	}
+	if len(unknown) != 0 {
+		t.Fatalf("自己写的文件不该有未知字段：%v", unknown)
+	}
+	if got.QbitURL != doc.QbitURL || got.QbitUser != doc.QbitUser || got.QbitPass != doc.QbitPass {
+		t.Fatalf("qbit 配置应以文件形式回读，得到 %+v", got)
+	}
+	if got.Listen != doc.Listen || got.SessionTTL != "168h" || got.TimeoutSeconds != 30 {
+		t.Fatalf("listen/TTL/超时应以文件形式回读，得到 %+v", got)
+	}
+	if got.PathMap["/vol2/1000/qbit"] != "/data/qbit" {
+		t.Fatalf("pathMap 应以文件形式回读，得到 %v", got.PathMap)
+	}
+}
+
 // 令牌与连接配置文件同目录：/config/qbitfm.json → /config/token。
 func TestTokenFilePath(t *testing.T) {
 	if got := tokenFilePath("/config/qbitfm.json"); got != "/config/token" {
@@ -145,5 +440,28 @@ func TestTokenFilePath(t *testing.T) {
 	}
 	if got := tokenFilePath("qbitfm.json"); got != "token" {
 		t.Fatalf("无目录时应在当前目录，得到 %q", got)
+	}
+}
+
+// 容器内默认监听必须是 0.0.0.0:18099（镜像已经没有 ENV 兜底，写 127.0.0.1 会从外面完全连不上）。
+func TestDefaultListenAddrContainerAware(t *testing.T) {
+	saved := containerMarker
+	t.Cleanup(func() { containerMarker = saved })
+
+	marker := filepath.Join(t.TempDir(), "dockerenv")
+	if err := os.WriteFile(marker, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	containerMarker = marker
+	if got := defaultListenAddr(); got != "0.0.0.0:18099" {
+		t.Fatalf("容器内默认监听应为 0.0.0.0:18099，得到 %q", got)
+	}
+	if got := defaultConfigFile(); got != "/config/qbitfm.json" {
+		t.Fatalf("容器内默认配置路径应为 /config/qbitfm.json，得到 %q", got)
+	}
+
+	containerMarker = filepath.Join(t.TempDir(), "not-a-container")
+	if got := defaultListenAddr(); got != "127.0.0.1:18080" {
+		t.Fatalf("非容器默认监听应为 127.0.0.1:18080，得到 %q", got)
 	}
 }

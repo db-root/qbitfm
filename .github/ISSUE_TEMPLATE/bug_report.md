@@ -23,14 +23,21 @@ labels: bug
 - 系统与架构（如 Linux amd64 / fnOS / Synology）：
 - 监听方式（host 网络 / 端口映射 / 反代）：
 
-## 配置（去掉 token 与内网地址）
+## 配置（去掉令牌、密码与内网地址）
 
+```json
+{
+  "listen": "0.0.0.0:18099",
+  "qbitUrl": "http://<内网地址>:10001",
+  "qbitUser": "<有/无>",
+  "pathMap": {},
+  "sessionTTL": "168h",
+  "rotateGrace": "10m",
+  "timeoutSeconds": 30
+}
 ```
-LISTEN_ADDR=
-QBIT_URL=
-PATH_MAP=
-QBIT_USER 是否配置：是 / 否
-```
+
+（qbitfm 只读配置文件 `-config`，不读环境变量；启动日志里的 `config=<路径>` 就是它）
 
 ## 日志 / 截图
 

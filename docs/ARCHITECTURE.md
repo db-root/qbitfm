@@ -44,16 +44,17 @@
 
 默认情况下工具按「**IP 白名单免登录**」访问 WebUI：不登录、不带 Cookie，请求能否被接受完全取决于 qbit 的 `WebUI\AuthSubnetWhitelist` 配置。
 
-一旦配置了 `QBIT_USER` / `QBIT_PASS`，就切换成**账号密码模式**：先登录拿 SID，之后每个请求都带 SID；SID 失效时自动重登并重放。
+一旦配置文件里填了 `qbitUser` / `qbitPass`，就切换成**账号密码模式**：先登录拿 SID，之后每个请求都带 SID；SID 失效时自动重登并重放。
+（配置只有一个来源：配置文件 `-config`；程序不读取任何环境变量。）
 
 ### 登录请求
 
 ```http
-POST {QBIT_URL}/api/v2/auth/login
+POST {qbitUrl}/api/v2/auth/login
 Content-Type: application/x-www-form-urlencoded
-Referer: {QBIT_URL}
+Referer: {qbitUrl}
 
-username=<QBIT_USER>&password=<QBIT_PASS>
+username=<qbitUser>&password=<qbitPass>
 ```
 
 细节：
@@ -72,7 +73,7 @@ username=<QBIT_USER>&password=<QBIT_PASS>
 | 任意请求前 | `ensureLogin`：尚未登录成功过就先登录；白名单模式下是空操作 |
 | 收到 **401 / 403** | 清空登录态 → 立即重登 → **重放原请求一次** |
 | 重登后仍 401 / 403 | 直接返回错误，不再重试（避免死循环打爆 qbit） |
-| 未配置 `QBIT_USER` | 完全跳过登录逻辑，401/403 原样上抛——这时该去查白名单 |
+| 未配置 `qbitUser` | 完全跳过登录逻辑，401/403 原样上抛——这时该去查白名单 |
 
 重放对 GET 和 POST 都覆盖：请求体在代码里以字节切片保存、每次尝试都重新构造 reader，所以不会出现「body 已被读空」。qbit 的写接口（`delete` / `stop` / `start` / `recheck`）语义上是幂等的「设置目标状态」，重放一次不会产生额外副作用。
 
@@ -118,7 +119,7 @@ list torrents ──► 每个种子并发拉 files（信号量 8）──► st
 绝对路径 = resolvePath(save_path) + "/" + file.name
 ```
 
-`resolvePath` 只在配置了 `PATH_MAP` 时改写前缀（用于「容器内路径 ≠ qbit 报告路径」的场景，或本地开发用假目录）。
+`resolvePath` 只在配置了 `pathMap` 时改写前缀（用于「容器内路径 ≠ qbit 报告路径」的场景，或本地开发用假目录）。
 
 **这是最容易出错的环节**：路径对不上时，所有种子都会被判成「整包缺失」。所以界面上每行都显示 `保存于 <save_path>`，方便一眼核对。
 
@@ -166,7 +167,7 @@ progress < 0.999 且未暂停  → incomplete
 
 ## 7. 安全模型
 
-- **鉴权**：`TOKEN` 为空则完全不校验（仅适合本机调试）。设置后支持 `?token=`、`X-Token`、Cookie 三种携带方式；不带或错误返回 403
+- **鉴权**：令牌来自令牌文件（首启自动生成），支持 `X-Token` / `Bearer` / 会话 Cookie；`?token=` 只做浏览器一次性引导。不带或错误返回 403
 - **最小权限**：容器只需对数据目录有 `stat` 权限；推荐的 `:ro` 挂载保证本工具永远写不了文件
 - **失败即拒绝**：写操作转发失败返回 502 并带回 qbit 的错误信息，前端弹 toast；不会「假装成功」
 - **无可执行面**：前端不 eval 任何服务端数据；所有文本经 `escapeHtml` 转义后再插入 DOM

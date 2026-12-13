@@ -50,11 +50,14 @@ done
 
 # 3) 组装安装目录（照飞牛实际布局：manifest + cmd/ + ui/ + wizard/ + shares/）
 cp "$SCRIPT_DIR/cmd/common.sh" "$STAGE/cmd/common.sh"
-for name in install upgrade start stop uninstall status; do
+# token 必须一起打包：文档让用户用 /var/apps/qbitfm/cmd/token 取令牌，
+# 少了它用户就只能去翻日志（0.8.0 漏打包，本次补上）。
+for name in install upgrade start stop uninstall status token; do
 	cp "$SCRIPT_DIR/cmd/$name" "$STAGE/cmd/$name"
 done
 chmod 755 "$STAGE/cmd/common.sh" "$STAGE/cmd/install" "$STAGE/cmd/upgrade" \
-	"$STAGE/cmd/start" "$STAGE/cmd/stop" "$STAGE/cmd/uninstall" "$STAGE/cmd/status"
+	"$STAGE/cmd/start" "$STAGE/cmd/stop" "$STAGE/cmd/uninstall" "$STAGE/cmd/status" \
+	"$STAGE/cmd/token"
 chmod 755 "$STAGE/bin/qbitfm-amd64" "$STAGE/bin/qbitfm-arm64"
 
 cp "$SCRIPT_DIR/ui/config" "$STAGE/ui/config"

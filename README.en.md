@@ -41,7 +41,7 @@ qbitfm answers one question quickly and safely: **which torrents no longer have 
 - **Force recheck (verify only, v0.5.0)**: available on every row — including `ok` ones — to catch *corrupted or replaced* files that a `stat`-only audit cannot see. Reads the whole torrent; **never starts downloading**
 - **Disabled-file awareness**: rows show `N files disabled` when some files have priority 0 (set by you or another tool); refilling restores them automatically
 - **Read-only mount is enough**: file deletion is performed by qBittorrent itself; this tool needs no write access
-- **Browser-side settings (v0.4.x)**: view, test and change the qBittorrent connection (URL / username / password) from the UI — no restart needed. Precedence: config file > environment variables. The access `TOKEN` stays env-only on purpose (so the UI can never lock you out). Passwords are written 0600 and never echoed back by any API or log
+- **Browser-side settings (v0.4.x)**: view, test and change the qBittorrent connection (URL / username / password) plus listen address, path map and TTLs from the UI — saved straight into the config file and applied immediately (`listen` needs a restart). Passwords are written 0600 and never echoed back by any API or log
 - **Resizable & sortable table (v0.6.0)**: drag any column edge (double-click to reset, widths persisted); click 状态/name/category/size/missing headers to cycle asc → desc → default
 - **Single binary with embedded UI**: no Node/Python runtime, image under ~10 MB
 
@@ -95,41 +95,41 @@ services:
     container_name: qbitfm
     restart: unless-stopped
     network_mode: host          # reach the host's qBittorrent WebUI directly
-    environment:
-      - LISTEN_ADDR=0.0.0.0:18099
-      - QBIT_URL=http://127.0.0.1:10001
-      # No TOKEN needed: it is generated into /config/token on first run and can be rotated in the UI
-      - CONFIG_FILE=/config/qbitfm.json
     volumes:
       - /data/qbit:/data/qbit:ro   # must match qBittorrent's save path exactly
+      - ./config:/config           # config file + token file (auto-created on first run)
 ```
+
+There is **no `environment` section**: qbitfm never reads environment variables, everything lives in the config file.
 
 ```bash
 docker compose up -d
-# first run: the token is printed in the container log
-docker logs qbitfm | grep -i token
-# open the one-time bootstrap URL: it 302-redirects to a clean / and sets a session cookie
+# first run creates ./config/qbitfm.json (0600) and ./config/token (0600)
+# put qbitUrl / qbitUser / qbitPass into ./config/qbitfm.json, then:
+docker compose restart qbitfm
+# read the token, then open the one-time bootstrap URL
+docker exec qbitfm /qbitfm -print-token
 # http://<host>:18099/?token=<TOKEN>
 # afterwards just open http://<host>:18099/ — the address bar never contains the token
 ```
 
 > **The mounted path must match the save path qBittorrent reports.** If qBittorrent says `/data/qbit/...`, the container must see the very same absolute path, otherwise every torrent is misclassified as a zombie.
 
-If the in-container path differs from what qBittorrent reports (e.g. you mount at `/downloads`), translate it with `PATH_MAP`:
+If the in-container path differs from what qBittorrent reports (e.g. you mount at `/downloads`), translate it with `pathMap` in the config file:
 
-```yaml
-      - PATH_MAP=/data/qbit=/downloads
+```json
+{ "pathMap": {"/data/qbit": "/downloads"} }
 ```
 
 ### Option 2: Run the binary
 
 ```bash
 make build        # requires Go 1.22+
-./qbitfm \
-  -addr 0.0.0.0:18099 \
-  -qbit http://127.0.0.1:10001 \
-  -token "$(openssl rand -hex 16)"
+./qbitfm -config ~/.config/qbitfm/config.json
+# first run creates that config file (0600) plus token (0600); edit qbitUrl / listen and restart
 ```
+
+There are only four flags: `-config`, `-version`, `-print-token`, `-rotate-token`. Everything else lives in the config file.
 
 Or grab a prebuilt archive from the Releases page (`qbitfm_<version>_<os>_<arch>.tar.gz`, Windows `.zip`) and verify it against `checksums.txt`.
 
@@ -147,29 +147,72 @@ The repository ships a fake qBittorrent API:
 
 ```bash
 python3 mock/qbit_mock.py &          # fake qBittorrent on 18999 (GET /__calls shows write calls)
-go run . -addr 127.0.0.1:28080 -qbit http://127.0.0.1:18999 \
-         -token dev -pathmap /vol2/1000/qbit=/tmp/qbit-mock/vol2/1000/qbit
+cat > /tmp/qbitfm-dev.json <<'JSON'
+{
+  "listen": "127.0.0.1:28080",
+  "qbitUrl": "http://127.0.0.1:18999",
+  "pathMap": {"/vol2/1000/qbit": "/tmp/qbit-mock/vol2/1000/qbit"}
+}
+JSON
+go run . -config /tmp/qbitfm-dev.json
 ```
 
 ---
 
 ## Configuration
 
-Command-line flags or environment variables (flags win):
+**The config file is the only source of configuration.** No environment variables are read at all; the only flags are these four:
 
-| Flag | Environment | Default | Description |
-|---|---|---|---|
-| `-addr` | `LISTEN_ADDR` | `127.0.0.1:18080` | Listen address; in containers usually `0.0.0.0:18099` |
-| `-qbit` | `QBIT_URL` | `http://127.0.0.1:10001` | qBittorrent WebUI base URL |
-| `-token` | `TOKEN` | empty (auto-generated) | Access token; when empty a 32-char random token is generated, saved next to the config file and printed in the startup log |
-| `-pathmap` | `PATH_MAP` | empty | Path mapping, comma-separated `from=to`, several allowed |
-| `-qbit-user` | `QBIT_USER` | empty | qBittorrent WebUI username; empty = rely on IP whitelist |
-| `-qbit-pass` | `QBIT_PASS` | empty | qBittorrent WebUI password, used with `QBIT_USER` (auto re-login on 401/403) |
-| `-session-ttl` | `SESSION_TTL` | `168h` | Browser session cookie lifetime |
-| `-rotate-grace` | `TOKEN_ROTATE_GRACE` | `10m` | How long the previous token keeps working after a rotation |
-| `-print-token` | – | – | Print the current token source, value and usage (also for env-provided tokens), then exit |
-| `-rotate-token` | – | – | Generate a new token into the token file, then exit (file source only; restart the service to apply) |
-| `-version` | – | – | Print version, commit, Go version and platform, then exit |
+| Flag | Description |
+|---|---|
+| `-config` | Config file path. Defaults adapt to the environment: `/config/qbitfm.json` in containers, `~/.config/qbitfm/config.json` for a plain binary, `/etc/qbitfm/config.json` as a fallback |
+| `-print-token` | Print the current access token (reads the token file), then exit |
+| `-rotate-token` | Generate a new token into the token file, then exit (restart the service to apply) |
+| `-version` | Print version, commit, Go version and platform, then exit |
+
+### Config file
+
+```json
+{
+  "listen": "0.0.0.0:18099",
+  "qbitUrl": "http://127.0.0.1:10001",
+  "qbitUser": "",
+  "qbitPass": "",
+  "pathMap": {"/vol2/1000/qbit": "/data/qbit"},
+  "sessionTTL": "168h",
+  "rotateGrace": "10m",
+  "timeoutSeconds": 30
+}
+```
+
+| Field | Default | Description |
+|---|---|---|
+| `listen` | `0.0.0.0:18099` in containers, `127.0.0.1:18080` otherwise | Listen address (auto-detected; the config file wins). **Requires a restart to take effect** |
+| `qbitUrl` | `http://127.0.0.1:10001` | qBittorrent WebUI base URL |
+| `qbitUser` | empty | qBittorrent WebUI username; empty = rely on IP whitelist |
+| `qbitPass` | empty | qBittorrent WebUI password, used together with `qbitUser` |
+| `pathMap` | `{}` | Path mapping object `{"from": "to"}`; the legacy array form `["/a=/b"]` is still accepted |
+| `sessionTTL` | `168h` | Browser session cookie lifetime |
+| `rotateGrace` | `10m` | How long the previous token keeps working after a rotation |
+| `timeoutSeconds` | `30` | Per-request timeout when talking to qBittorrent |
+
+Everything is optional; on first start a config file with defaults is **created for you** (mode 0600). A broken config file never blocks startup: the service comes up with defaults and reports the reason in the log and in the UI (`configError`).
+
+### Token file
+
+The token only ever comes from `<config dir>/token` (0600): `/config/qbitfm.json` → `/config/token`. If the file is missing it is generated on startup; if the directory is read-only the token only lives in memory for that run (the log warns).
+
+> **Backup = back up the `config/` directory.** It holds the qBittorrent URL, credentials, path map and token.
+
+### Migrating from 0.8.0 and earlier
+
+Older deployments configured everything through `TOKEN` / `QBIT_URL` / `QBIT_USER` / `QBIT_PASS` / `LISTEN_ADDR` / `PATH_MAP` / `CONFIG_FILE`; the new build reads none of them.
+
+1. **Write the old values into the config file** (the old `CONFIG_FILE` path, `/config/qbitfm.json` by default): `LISTEN_ADDR`→`listen`, `QBIT_URL`→`qbitUrl`, `QBIT_USER`→`qbitUser`, `QBIT_PASS`→`qbitPass`, `PATH_MAP` (comma-separated `from=to`)→`pathMap` object. `chmod 600` the file.
+2. **Write the old token into the token file** so bookmarks and scripts keep working: `printf '%s\n' '<old TOKEN>' > config/token && chmod 600 config/token`. If you never set `TOKEN`, do nothing — a token is generated and printed at startup.
+3. **Delete the environment variables**: drop the whole `environment:` section from compose, and remove `TOKEN`/`QBIT_*`/`LISTEN_ADDR`/`PATH_MAP`/`CONFIG_FILE` from `docker run -e`, systemd `Environment=` and `.env` files. Then restart.
+
+The startup log prints `config=<path> listen=<addr> token=<file|temp|none>` — seeing that means the values really come from the file.
 
 Authentication has two entry points and the browser address bar **never carries the token**:
 
@@ -178,7 +221,7 @@ Authentication has two entry points and the browser address bar **never carries 
 
 `?token=` and the legacy plain `Cookie: token=…` no longer authenticate API calls. Session-cookie write requests must also send `X-Requested-With: qbitfm` (CSRF), and failed logins are rate-limited per IP (10 per 15 min). See [docs/AUTH.md](docs/AUTH.md) (Chinese) for the threat model.
 
-If `QBIT_USER` is set but `QBIT_PASS` is empty, a warning is logged at startup.
+If `qbitUser` is set but `qbitPass` is empty, a warning is logged at startup.
 
 ---
 
@@ -219,8 +262,8 @@ Full response schema: [`docs/API.md`](docs/API.md) (Chinese).
 ## Security
 
 - Listen on your LAN only, or put it behind a reverse proxy with HTTPS and authentication
-- **Auth is on by default**: leaving `TOKEN` empty no longer disables auth — a random token is generated, persisted to `<config dir>/token` (0600) and printed to the startup log. Set `TOKEN` explicitly if you need a fixed value. The UI can delete torrents; even though files are kept by default, that is still a destructive operation
-- **Token rotation**: when the token comes from the token file, Settings offers "Rotate access token" — re-authenticate with the current token, optionally auto-generate the new one. The new token is shown **once**, the old one stays valid for 10 minutes, and the current browser is re-issued a session cookie (you are not logged out). With `TOKEN` env var the panel is read-only. There is **no** "disable auth" switch
+- **Auth is on by default**: a token is generated on first start, persisted to `<config dir>/token` (0600) and printed to the startup log; there is no env-var switch. Write your own fixed value into `token` if you need one. The UI can delete torrents; even though files are kept by default, that is still a destructive operation
+- **Token rotation**: Settings offers "Rotate access token" — re-authenticate with the current token, optionally auto-generate the new one. The new token is shown **once**, the old one stays valid for 10 minutes (`rotateGrace`), and the current browser is re-issued a session cookie (you are not logged out). There is **no** "disable auth" switch
 - Mount data volumes **read-only**; this tool never deletes files itself — with `deleteFiles=true` qBittorrent performs the deletion under its own process permissions
 - If you must expose it publicly, terminate TLS in front of it, forward `X-Forwarded-Proto: https` (so the cookie gets `Secure`) and keep the token out of logs, browser history and chat messages
 - Rotate the token in the UI (old token dies after 10 minutes) or run `qbitfm -rotate-token` and restart if the token leaked
@@ -233,7 +276,7 @@ Found a vulnerability? Please follow [SECURITY.md](SECURITY.md) — do **not** o
 ## FAQ
 
 **Q: Every torrent shows as "fully missing (zombie)".**
-The paths do not line up. Check that `ls <save_path>` inside the container has content and matches qBittorrent's save path exactly; if not, use `PATH_MAP`.
+The paths do not line up. Check that `ls <save_path>` inside the container has content and matches qBittorrent's save path exactly; if not, use `pathMap` in the config file.
 
 **Q: Why do qBittorrent write endpoints return 400?**
 Most qBittorrent write endpoints only accept `application/x-www-form-urlencoded`; a JSON body yields 400. This project encodes forms.
@@ -258,7 +301,7 @@ Roughly 10 MB (static binary + `ca-certificates`/`tzdata` in an Alpine base).
 ## Roadmap
 
 - [x] Recheck / refill button (v0.2.0, see `docs/BACKLOG.md` B-001)
-- [x] Username/password login for qBittorrent WebUI (`QBIT_USER`/`QBIT_PASS`)
+- [x] Username/password login for qBittorrent WebUI (`qbitUser`/`qbitPass` in the config file)
 - [ ] Scheduled daily audit + notifications (webhook / Telegram)
 - [ ] Category aggregation view, sorting by size
 - [ ] CSV / JSON report export

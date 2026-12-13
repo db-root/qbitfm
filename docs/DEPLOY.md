@@ -1,5 +1,10 @@
 # 部署与运维
 
+> **配置模型（必读）**：从本版起，qbitfm **不读取任何环境变量**。listen、qBittorrent 连接（地址/账号/密码）、
+> pathMap、会话有效期、轮换宽限期、超时全部来自配置文件（`-config`，默认按部署形态自适应）；
+> 访问令牌只来自**配置文件同目录的 `token`**。容器镜像 / compose / FPK 启动脚本里都**不再有**环境变量配置项。
+> 老部署迁移见文末「[从 0.8.0 及更早迁移](#从-080-及更早迁移)」。
+
 ## 前置条件
 
 - 已安装并运行 qBittorrent（WebUI 可访问）
@@ -14,12 +19,14 @@
 ```
 /vol1/1000/docker-compose-file/qbitfm/
 ├── docker-compose.yaml
-├── .env                 # 放 TOKEN，权限 600
+├── config/              # 配置 + 令牌（首次启动自动生成，权限 600/700）
+│   ├── qbitfm.json      # 唯一配置来源：listen / qbit 连接 / pathMap / TTL
+│   └── token            # 访问令牌
 ├── main.go / ui.html    # 源码（如需在本机构建）
 └── Dockerfile.runtime   # 预编译二进制打包
 ```
 
-`docker-compose.yaml` 关键点：
+`docker-compose.yaml` 关键点（**没有 environment 段**）：
 
 ```yaml
 services:
@@ -28,18 +35,17 @@ services:
     container_name: qbitfm
     restart: unless-stopped
     network_mode: host            # 直接访问 127.0.0.1:10001 的 qbit WebUI
-    environment:
-      LISTEN_ADDR: 0.0.0.0:18099
-      QBIT_URL: http://127.0.0.1:10001
-      # 不设 TOKEN：访问令牌由程序生成到 /config/token（挂 ./config，重建/升级不丢），界面可轮换
-      CONFIG_FILE: /config/qbitfm.json    # 界面里改的连接信息存这里（见下节）
     volumes:
       - /vol2/1000/qbit:/vol2/1000/qbit:ro
-      - ./config:/config                  # 想用界面改配置就得挂；不挂则界面只读
+      - ./config:/config                  # 配置 + 令牌都在这；不挂则界面只读、令牌只在内存
     read_only: true               # 根文件系统只读，更保险
     security_opt:
       - no-new-privileges:true
 ```
+
+容器内的配置文件路径固定是 `/config/qbitfm.json`（镜像 `ENTRYPOINT` 已带 `-config`）。
+首次启动会把默认配置写到 `./config/qbitfm.json`（`0600`，含 `listen` 与 qbit 字段），把 qbit 地址/账号填进去
+后 `docker compose restart qbitfm` 即可；也可以直接在界面里改（保存的就是这个文件）。
 
 为什么用 `network_mode: host`：qBittorrent 在宿主机上监听 `127.0.0.1:10001`（或白名单网段），
 容器用 host 网络能直接命中，不用额外开端口/填宿主机 IP。
@@ -81,7 +87,7 @@ chmod 755 qbitfm && chmod 644 Dockerfile.runtime   # 见下方「飞牛特有坑
 docker build -f Dockerfile.runtime -t qbitfm:0.8.0 .
 docker compose up -d
 docker logs --tail 3 qbitfm
-# qbitfm 0.4.0（commit none）启动：listen=0.0.0.0:18099 qbit=http://127.0.0.1:10001 token=true qbit-auth=账号密码
+# qbitfm 0.8.0（commit none）启动：config=/config/qbitfm.json listen=0.0.0.0:18099 qbit=http://127.0.0.1:10001 token=file qbit-auth=账号密码 ...（时间戳/字段以实际为准）
 ~~~
 
 arm64 机器（部分飞牛 ARM 机型）把 GOARCH 换成 arm64 即可。
@@ -106,10 +112,8 @@ After=network-online.target
 
 [Service]
 Type=simple
-Environment=LISTEN_ADDR=127.0.0.1:18099
-Environment=QBIT_URL=http://127.0.0.1:10001
-EnvironmentFile=-/etc/qbitfm.env
-ExecStart=/usr/local/bin/qbitfm
+# 没有任何 Environment=：配置只在 /etc/qbitfm/config.json 里
+ExecStart=/usr/local/bin/qbitfm -config /etc/qbitfm/config.json
 Restart=always
 RestartSec=3
 User=root
@@ -120,9 +124,27 @@ WantedBy=multi-user.target
 
 ```bash
 install -m 755 qbitfm /usr/local/bin/qbitfm
-echo 'TOKEN=换成随机串' > /etc/qbitfm.env && chmod 600 /etc/qbitfm.env
+mkdir -p /etc/qbitfm
+# 跑一次 -version 之外的空启动即可生成默认配置，或手写一份（0600）：
+cat > /etc/qbitfm/config.json <<'JSON'
+{
+  "listen": "127.0.0.1:18099",
+  "qbitUrl": "http://127.0.0.1:10001",
+  "qbitUser": "",
+  "qbitPass": "",
+  "pathMap": {},
+  "sessionTTL": "168h",
+  "rotateGrace": "10m",
+  "timeoutSeconds": 30
+}
+JSON
+chmod 600 /etc/qbitfm/config.json
 systemctl daemon-reload && systemctl enable --now qbitfm
+# 令牌会生成到 /etc/qbitfm/token；取令牌：qbitfm -config /etc/qbitfm/config.json -print-token
 ```
+
+> 迁移老 systemd 部署：把 `Environment=` 行里的 `LISTEN_ADDR` / `QBIT_URL` / `QBIT_USER` / `QBIT_PASS`
+> 抄进 `/etc/qbitfm/config.json`，旧 `TOKEN` 写进 `/etc/qbitfm/token`，然后**删掉这些 Environment 行与 `EnvironmentFile=`**。
 
 > `User=root` 是需要的：某些下载目录的权限较严（例如 `drwx---r-x admin Users`），非 root 的 `stat` 会被拒。
 
@@ -136,11 +158,12 @@ systemctl daemon-reload && systemctl enable --now qbitfm
 |---|---|---|
 | 容器（Docker / compose） | `/config/qbitfm.json` | 检测到 `/.dockerenv` 时使用；compose 里挂 `./config:/config`（根文件系统只读，这是唯一可写卷）|
 | 二进制 / 普通用户 | `~/.config/qbitfm/config.json` | 遵循 `XDG_CONFIG_HOME`；拿不到用户配置目录时回落 `/etc/qbitfm/config.json` |
-| systemd / 系统级 | 建议显式指定 | `Environment=CONFIG_FILE=/etc/qbitfm/config.json` 或启动参数 `-config` |
-| 飞牛 FPK 包 | 应用数据目录 | 由包内启动脚本设置 `CONFIG_FILE=/vol1/@appdata/qbitfm/config.json` |
+| systemd / 系统级 | 建议显式指定 | 启动参数 `-config /etc/qbitfm/config.json` |
+| 飞牛 FPK 包 | `/var/apps/qbitfm/etc/qbitfm.json` | 包内启动脚本显式传 `-config`（`etc` → `/vol1/@appconf/qbitfm`，升级保留） |
 
-优先级：`-config` 参数 > `CONFIG_FILE` 环境变量 > 上表的自适应默认值。
-配置目录不存在或不可写时，界面自动变成只读（只能测试连接、不能保存），服务照常用环境变量运行。
+唯一的覆盖方式是启动参数 `-config`（**没有** `CONFIG_FILE` 环境变量了）。
+文件不存在时程序会**自动创建默认配置**（0600）；配置目录不可写时创建失败，界面自动变成只读（只能测试连接），
+启动日志与 `/api/session` 的 `configError` 会写明原因。
 
 ---
 
@@ -151,7 +174,7 @@ systemctl daemon-reload && systemctl enable --now qbitfm
 | | IP 白名单免登录 | 账号密码（v0.3.0+） |
 |---|---|---|
 | 需要的 qbit 配置 | `WebUI\AuthSubnetWhitelist` 放行工具来源 IP | 开一个 WebUI 账号 |
-| 需要给工具配什么 | 什么都不用配 | `QBIT_USER` + `QBIT_PASS` |
+| 需要给工具配什么 | 什么都不用配 | 配置文件里的 `qbitUser` + `qbitPass` |
 | 适用场景 | 工具与 qbit 同机/同网段 | 跨网段、跨机器、不想放松白名单 |
 | 失效表现 | 403（来源 IP 不在白名单） | 401/403（SID 过期，工具会自动重登一次） |
 
@@ -159,62 +182,45 @@ systemctl daemon-reload && systemctl enable --now qbitfm
 
 ### 账号密码模式的最小配置
 
-`.env`（与 `docker-compose.yaml` 同目录，权限 `600`）：
+只需要在配置文件的 `qbitUser` / `qbitPass` 里填值（`config/qbitfm.json`，权限 `600`）：
 
-```bash
-# .env
-TOKEN=换成你自己的随机串
-QBIT_USER=qbitfm
-QBIT_PASS=换成 qbit 里给本工具建的密码
+```json
+{
+  "listen": "0.0.0.0:18099",
+  "qbitUrl": "http://127.0.0.1:10001",
+  "qbitUser": "qbitfm",
+  "qbitPass": "换成 qbit 里给本工具建的密码",
+  "pathMap": {},
+  "sessionTTL": "168h",
+  "rotateGrace": "10m",
+  "timeoutSeconds": 30
+}
 ```
 
 ```bash
-chmod 600 .env      # 别让密码对同机其他用户可读
+chmod 600 config/qbitfm.json      # 文件里有明文密码，别让同机其他用户可读
+docker compose restart qbitfm     # 改文件后重启容器生效；在界面里改则是即时生效
 ```
 
-`docker-compose.yaml` 里只引用变量，不写明文：
-
-```yaml
-services:
-  qbitfm:
-    image: qbitfm:0.8.0
-    container_name: qbitfm
-    restart: unless-stopped
-    network_mode: host
-    environment:
-      LISTEN_ADDR: 0.0.0.0:18099
-      QBIT_URL: http://127.0.0.1:10001
-      # 不设 TOKEN（默认自动生成到 CONFIG_FILE 同目录；只有必须固定令牌时才设）
-      QBIT_USER: ${QBIT_USER:?请在 .env 里设置 QBIT_USER}
-      QBIT_PASS: ${QBIT_PASS:?请在 .env 里设置 QBIT_PASS}
-    volumes:
-      - /vol2/1000/qbit:/vol2/1000/qbit:ro
-    read_only: true
-    security_opt:
-      - no-new-privileges:true
-```
-
-`${VAR:?提示}` 是 compose 的「变量缺失就报错」语法：`.env` 里漏了某个值，`docker compose up` 会直接失败并打印提示，而不是带着空密码启动、跑起来才发现巡检全红。
+`docker-compose.yaml` 里没有任何变量引用，也没有 `environment` 段——它只管镜像、网络、卷。
 
 要点：
 
-- **密码不要写进 compose 明文再提交**：compose 文件通常跟着项目走 Git，`.env` 应该进 `.gitignore`
-- **改名/换密后要重建容器**：`docker compose up -d`（环境变量改动不会热生效）
-- **两个变量必须成对**：只填 `QBIT_USER` 不填 `QBIT_PASS`，启动日志会告警，巡检直接失败
+- **密码只在这一个文件里**：`config/` 目录不要进 Git（示例 `.gitignore` 已忽略 `config/`），备份时一起备份
+- **改文件后要重启进程**：`docker compose restart qbitfm`；在界面里改则是热的（保存即生效）
+- **两个字段必须成对**：只填 `qbitUser` 不填 `qbitPass`，启动日志会告警，巡检直接失败
 - **qbit 与工具不在同一网络**（跨网段/跨机/跨 Tailscale）时，白名单与账号密码**二选一**：要么把工具出口 IP 段加进白名单，要么配账号密码；两个都不配就是 403
-- 密码只存在进程内存里，不落盘；但 `.env` 本身是磁盘上的明文，注意权限与备份策略
+- 密码不会被任何接口或日志回显，接口只回 `hasPass` 布尔值
 
 ---
 
 ## 用界面改连接信息（v0.4.0+）
 
-页面顶栏「设置」里可以直接看 / 测 / 改 qBittorrent 地址、用户名、密码，**保存立即生效**（不用改 `.env`、不用重启容器）。
+页面顶栏「设置」里可以直接看 / 测 / 改 qBittorrent 地址、用户名、密码，以及 `listen` / `pathMap` / `sessionTTL` / `rotateGrace` / `timeoutSeconds`。**保存就是写回配置文件本身**：除 `listen` 外全部立即生效。
 
 前提只有一个：**给容器挂一个可写的 `/config` 目录**（根文件系统是 `read_only: true`，不挂就没有可写的地方）：
 
 ```yaml
-    environment:
-      CONFIG_FILE: /config/qbitfm.json   # 默认值，可省略
     volumes:
       - ./config:/config                 # 关键：没有这行 → 界面只读，只能测试
 ```
@@ -223,38 +229,36 @@ services:
 mkdir -p ./config          # fnOS 上传/新建目录后确认属主可写
 docker compose up -d
 docker logs --tail 3 qbitfm | tail -1
-# ... config=file:/config/qbitfm.json  ← 已经在用配置文件（首次保存后才会出现）
-# ... config=env                      ← 还在用环境变量
+# ... 启动：config=/config/qbitfm.json listen=0.0.0.0:18099 qbit=http://127.0.0.1:10001 token=file ...
 ```
 
 要点：
 
-- **优先级：配置文件 > 环境变量**。`/config/qbitfm.json` 存在就以它为准，`QBIT_URL` / `QBIT_USER` / `QBIT_PASS` 会被忽略；删掉该文件并重启进程即回到环境变量
-- **访问令牌**：留空时自动生成 32 位随机串并写入 `<配置目录>/token`（`0600`），重启、升级后不变；同时**打印一次**在启动日志里（`docker logs qbitfm` 可见），这是用户首次进入的入口
-  - 显式设置 `TOKEN` 环境变量 / `-token` 时以它为准，且不会落盘
+- **配置只有一个来源**：`/config/qbitfm.json`。没有环境变量可回落——文件不存在就按内置默认值跑，并**自动创建**这个文件
+- **访问令牌**：首次启动自动生成 32 位随机串并写入 `<配置目录>/token`（`0600`），重启、升级后不变；同时**打印一次**在启动日志里（`docker logs qbitfm` 可见），这是用户首次进入的入口
   - 目录不可写（只读容器没挂 `/config`）时退化成「临时令牌」，日志明确警告「重启后会变」
-- **令牌轮换**：来源是令牌文件时，界面「设置 → 轮换访问令牌」可用（re-auth + 只显示一次 + 旧令牌 10 分钟宽限 + 当前浏览器换发会话）；来源是环境变量时只读，并提示「由 TOKEN 环境变量提供，界面不可修改」
+  - 想固定令牌就把自己的值写进 `token` 文件（没有 `TOKEN` 环境变量、也没有 `-token` 参数）
+- **令牌轮换**：界面「设置 → 轮换访问令牌」可用（re-auth + 只显示一次 + 旧令牌按 `rotateGrace` 宽限 + 当前浏览器换发会话）；来源只有令牌文件，不存在「环境变量只读」这种状态了
 - **浏览器地址栏不再出现令牌**：登录框提交令牌 → HttpOnly + SameSite=Strict 会话 Cookie；`/?token=` 只做一次性引导（302 清地址栏）；CLI 用 `X-Token` / `Bearer`。详见 [AUTH.md](AUTH.md)
 - 配置文件权限固定 `0600`、原子写入（`.tmp` + rename）；密码只存在里面与进程内存，接口只回 `hasPass` 布尔值，日志里不会出现
 - 备份/迁移时别把 `config/` 目录一起提交到 Git（示例 `.gitignore` 已忽略 `config/`）
 - 想切回「IP 白名单免登录」：勾选「清空密码并改用 IP 白名单」保存即可（用户名会一并清空）
 - 目录不可写时界面不会假装成功：输入框禁用、只留「测试连接」，并显示具体原因（如 `/config 目录不存在`）
 
-> **升级注意（老部署必看）**：0.3.x 的 compose 没有 `/config` 挂载。升到 0.4.0 后如果只换镜像、不补挂载，界面会是**只读**状态（能看能测、不能存）。想用界面改配置，先按上面加 `./config:/config` 与 `CONFIG_FILE`，再 `docker compose up -d`。
->
-> 反过来，如果你习惯继续用 `.env` 管连接信息，什么都不用改：没有 `/config` 挂载、没有配置文件时，行为与 0.3.x 完全一致（`config=env`）。
+> **升级注意（老部署必看）**：0.3.x 的 compose 既没有 `/config` 挂载、又用环境变量配连接信息。本版两者都不认：
+> 先补 `./config:/config`，再把旧环境变量的值写进 `config/qbitfm.json` 与 `config/token`（见文末迁移小节），最后删掉 `environment:` 段。
 
 ## 令牌放在哪儿（三种部署形态）
 
-令牌文件永远在**配置文件同目录**（`tokenFilePath` = `filepath.Dir(CONFIG_FILE)/token`），没有任何硬编码目录：
+令牌文件永远在**配置文件同目录**（`tokenFilePath` = `filepath.Dir(配置文件)/token`），没有任何硬编码目录：
 
-| 形态 | CONFIG_FILE | 令牌文件 | 首次取令牌 | 轮换 |
+| 形态 | 配置文件 | 令牌文件 | 首次取令牌 | 轮换 |
 |---|---|---|---|---|
-| 二进制 / systemd | `$XDG_CONFIG_HOME/qbitfm/config.json` 或 `~/.config/qbitfm/config.json` | 同目录 `token` | 启动日志；`qbitfm -print-token`（env 来源也打印） | 界面；或 `-rotate-token` + 重启 |
+| 二进制 / systemd | `$XDG_CONFIG_HOME/qbitfm/config.json` 或 `~/.config/qbitfm/config.json` | 同目录 `token` | 启动日志；`qbitfm -config <路径> -print-token` | 界面；或 `-rotate-token` + 重启 |
 | Docker | `/config/qbitfm.json`（`/config` 是可写卷） | `/config/token` | `docker logs qbitfm`；`docker exec qbitfm /qbitfm -print-token`（镜像无 shell，别 `docker exec sh`） | 界面（推荐）；或 `-rotate-token` + 重启容器 |
 | 飞牛 FPK | `/var/apps/qbitfm/etc/qbitfm.json`（`etc` → `/vol1/@appconf/qbitfm`） | `/var/apps/qbitfm/etc/token` → 落在 `@appconf`，升级保留 | 应用日志 `@appdata/logs/qbitfm.log`；`/var/apps/qbitfm/cmd/token` | 界面；或 `-rotate-token` + 重启应用 |
 
-> FPK 的启动参数固定为 `-addr 0.0.0.0:18099 -config /var/apps/qbitfm/etc/qbitfm.json`，**不要设 `TOKEN` 环境变量**——否则界面轮换会被判成「env 只读」。
+> FPK 的启动参数固定为 `-config /var/apps/qbitfm/etc/qbitfm.json`（只有一个参数，监听地址在配置文件的 `listen` 里）。
 
 ## 反代为 HTTPS / 域名访问
 
@@ -289,9 +293,11 @@ docker compose up -d
 
 数据全在 qBittorrent 那边，本服务无状态，升级/回滚都不影响种子与文件。
 
-> **0.3.x → 0.4.0 注意**：老 compose 没有 `/config` 挂载时，新版的「设置」是只读的（能看能测、存不了）。
-> 想用界面改连接信息，升级时补上 `./config:/config` 与 `CONFIG_FILE`，详见[用界面改连接信息](#用界面改连接信息v040)。
-> 只用 `.env` 的话不需要任何改动，行为与 0.3.x 一致。
+> **0.3.x → 0.4.0 注意**：老 compose 没有 `/config` 挂载时，新版的「设置」是只读的（能看能测、存不了）
+> ——补上 `./config:/config` 即可，详见[用界面改连接信息](#用界面改连接信息v040)。
+>
+> **升级到「去环境变量」版本（0.8.0 → 本版）**：环境变量一律失效，必须先把旧值写进配置文件与令牌文件，
+> 再删掉 `environment:` 段，详见文末[从 0.8.0 及更早迁移](#从-080-及更早迁移)。
 
 ---
 
@@ -299,11 +305,11 @@ docker compose up -d
 
 | 坑 | 现象 | 处理 |
 |---|---|---|
-| **ZFS 上传文件权限变 000** | scp 传上去的文件是 ----------，docker build 读不到 | 传完立刻 `chmod 755 qbitfm`、`chmod 644 Dockerfile.runtime docker-compose.yaml`，`.env` 用 `chmod 600` |
+| **ZFS 上传文件权限变 000** | scp 传上去的文件是 ----------，docker build 读不到 | 传完立刻 `chmod 755 qbitfm`、`chmod 644 Dockerfile.runtime docker-compose.yaml`，`config/qbitfm.json` 与 `config/token` 用 `chmod 600` |
 | **共享目录权限不是纯 POSIX** | ls -l 看着可读，容器里却读写失败 | fnOS 权限走 system.trim_acl xattr，getfacl 看不到；用容器内实测代替猜：`docker exec <容器> sh -c 'test -w <目录>'` |
 | **保存路径的分类目录不存在** | qbit 任务一直 stalledDL，工具侧看着正常 | qbit 只按 save_path 写，目录要预先建：`mkdir -p <save_path>/<分类>`，并 chown 成 qbit 的 PUID:PGID（linuxserver 默认 1000:1000） |
 | **父目录权限 000** | 连子目录都进不去 | `chmod 775 <父目录>`，否则建了子目录也没用 |
-| **/vol1 与 /vol2 混用** | 工具挂 /vol2，qbit 实际存 /vol1 | 挂载路径必须与 qbit 报告的 save_path 逐字符一致；不一致就上 PATH_MAP |
+| **/vol1 与 /vol2 混用** | 工具挂 /vol2，qbit 实际存 /vol1 | 挂载路径必须与 qbit 报告的 save_path 逐字符一致；不一致就配 `pathMap` |
 
 > 以上几条都是 2026-12-12 在真实飞牛测试机（Debian 12 + Docker 28.5 + qBittorrent 5.3.1）上踩出来的。
 
@@ -328,30 +334,31 @@ docker inspect qbitfm --format 'net={{.HostConfig.NetworkMode}} ro={{.HostConfig
 判读标准：
 
 - /api/audit 的 error 为空，且 total 等于 qbit 里实际种子数
-- 若 partial/zombie 覆盖了全部种子 → **路径没对上**，别急着信结果，先查 PATH_MAP
+- 若 partial/zombie 覆盖了全部种子 → **路径没对上**，别急着信结果，先查配置文件的 `pathMap`
 - 若 error 提示登录失败 → 看「qBittorrent 鉴权」小节；注意 **qBittorrent 5.x 登录成功返回 204**（本工具 0.3.1 起已适配）
 - 页面能打开但接口 403 → 没带 ?token=，或反代吞了参数
 
 ## 日常运维
 
 ~~~bash
-docker logs --tail 50 qbitfm      # 启动日志含版本、监听地址、qbit 地址、鉴权方式、PATH_MAP
-docker compose up -d             # 改过环境变量后必须重建容器
+docker logs --tail 50 qbitfm      # 启动日志含版本、config 路径、listen、qbit 地址、鉴权方式、pathMap
+docker compose restart qbitfm     # 改过配置文件后重启容器
 ~~~
 
-**改端口**：改 compose 的 LISTEN_ADDR（如 0.0.0.0:18098）→ docker compose up -d。
+**改端口**：改 `config/qbitfm.json` 的 `listen`（如 `0.0.0.0:18098`）→ `docker compose restart qbitfm`
+（界面里也能改，但同样要重启进程才生效）。
 
-**换 qbit 地址 / 改密码**：改 .env → docker compose up -d（环境变量不会热生效）。
+**换 qbit 地址 / 改密码**：界面里改（即时生效），或改 `config/qbitfm.json` 的 `qbitUrl`/`qbitUser`/`qbitPass` → 重启容器。
 
-**找回 / 轮换 TOKEN**：
+**找回 / 轮换令牌**：
 
 ```bash
-docker exec qbitfm /qbitfm -print-token     # 打印来源、令牌值与用法（env / 文件来源都打印）
+docker exec qbitfm /qbitfm -print-token     # 打印令牌文件里的值 + 用法
 docker exec qbitfm /qbitfm -rotate-token    # 生成新令牌写盘（需重启容器生效）
 docker compose restart qbitfm
 ```
 
-界面轮换是热的（立即生效、旧令牌 10 分钟宽限），优先用界面。
+界面轮换是热的（立即生效、旧令牌按 `rotateGrace` 宽限），优先用界面。
 
 ## 回滚 / 卸载
 
@@ -361,7 +368,7 @@ docker compose down            # 停并删容器
 docker rmi qbitfm:0.8.0        # 需要时再删镜像（旧 tag 保留即可秒回滚）
 ~~~
 
-本服务**无状态**：不写数据库、不落配置到磁盘（.env 是部署时手写的），删容器即完全还原，不影响 qbit 的种子与文件。
+本服务**无状态**：不写数据库，配置只有 `config/` 目录里的 `qbitfm.json` + `token` 两个文件。删容器不影响 qbit 的种子与文件；`config/` 留着就能原样重装（**备份就是备份这个目录**）。
 
 ---
 
@@ -369,17 +376,17 @@ docker rmi qbitfm:0.8.0        # 需要时再删镜像（旧 tag 保留即可秒
 
 | 现象 | 检查 |
 |---|---|
-| 全部种子「整包缺失」 | 容器内 `ls <save_path>` 是否有内容；`PATH_MAP` 是否需要 |
+| 全部种子「整包缺失」 | 容器内 `ls <save_path>` 是否有内容；配置文件 `pathMap` 是否需要 |
 | 页面 403 | 会话是否过期（重新登录）；CLI 是否带了 `X-Token` 头；反代是否吞掉了 `X-Token` 头或 `Set-Cookie` |
 | `/api/audit` 返回 `error` | 容器到 qbit WebUI 的网络；qbit 的 IP 白名单（`WebUI\AuthSubnetWhitelist`）；配了账号密码则看日志里的登录失败文案 |
-| 日志 `qBittorrent 登录失败：HTTP 403` | 账号权限不足，或 `QBIT_URL` 打到了反代/别的服务 |
+| 日志 `qBittorrent 登录失败：HTTP 403` | 账号权限不足，或配置文件的 `qbitUrl` 打到了反代/别的服务 |
 | 日志 `来源 IP 已被封禁` | 连续登录失败触发 qbit 封禁：换 IP，或在 qbit 里清掉 ban 后重试 |
 | 删除报 502 | qbit 返回了什么；常见是 hash 不存在或 qbit 版本接口名不同 |
 | 扫描很慢 | 种子数很多或磁盘休眠；可先只挂载需要的分类目录 |
 | 日志 登录失败：HTTP 204 | 0.3.0 及更早只认 200；升级到 0.3.1+（qBittorrent 5.x 登录成功返回 204） |
-| URL 带了 token 仍报 token 无效 | 令牌已被轮换/env 改动；`?token=` 只做一次性引导，不会让接口放行——重新登录或 `-print-token` 核对 |
+| URL 带了 token 仍报 token 无效 | 令牌已被轮换或令牌文件被改；`?token=` 只做一次性引导，不会让接口放行——重新登录或 `-print-token` 核对 |
 | 登录一直 429 | 同 IP 15 分钟内失败超过 10 次；等窗口过去或重启进程 |
-| 提示「由 TOKEN 环境变量提供，界面不可修改」 | 部署时设了 `TOKEN`；改用令牌文件（去掉 `TOKEN`，保留可写 `CONFIG_FILE` 目录）才能在界面轮换 |
+| 界面提示「令牌未能落盘…无法在界面轮换」 | 配置目录不可写（只读容器没挂 `/config`）；挂一个可写目录即可 |
 
 ---
 
@@ -390,9 +397,49 @@ docker rmi qbitfm:0.8.0        # 需要时再删镜像（旧 tag 保留即可秒
 1. **镜像**：推到公开镜像仓库（Docker Hub / ghcr.io），提供 `amd64` 与 `arm64` 多架构
 2. **应用元数据**：名称、简介、图标（正方形 PNG）、分类、版本号、更新日志
 3. **端口与挂载声明**：默认端口 `18099`；需要用户填写「qBittorrent 保存路径」并声明只读挂载
-4. ~~首次启动引导：无 `TOKEN` 时自动生成并打印到日志~~ **已实现**：留空即自动生成 32 位令牌，保存到 `<配置目录>/token`（0600，重启/升级不变）并打印在启动日志；显式 `TOKEN` 仍然优先且不落盘
+4. ~~首次启动引导：自动生成令牌并打印到日志~~ **已实现**：首次启动即生成 32 位令牌，保存到 `<配置目录>/token`（0600，重启/升级不变）并打印在启动日志；首次启动还会自动生成配置文件（0600）
 5. **健康检查**：`GET /healthz`
 6. **截图**：`docs/images/` 里已有的界面截图
 7. **许可证与隐私**：MIT；不采集任何数据，仅访问本机 qBittorrent WebUI
 
-> 第 4 项已在源码中实现（`resolveToken` / `writeFile0600`，单测见 `main_test.go`）。上架时注意：**必须给容器挂一个可写目录**（`CONFIG_FILE` 指向它），否则自动令牌只能临时生效、重启后变化。
+> 第 4 项已在源码中实现（`resolveToken` / `writeFile0600` / `loadConfig`，单测见 `main_test.go`）。上架时注意：**必须给容器挂一个可写目录**（`/config`），否则自动令牌只能临时生效、重启后变化。
+
+---
+
+## 从 0.8.0 及更早迁移
+
+本版**不再读取任何环境变量**。老部署里的 `TOKEN` / `QBIT_URL` / `QBIT_USER` / `QBIT_PASS` / `LISTEN_ADDR` / `PATH_MAP` / `CONFIG_FILE` 全部失效，按下面三步搬到文件里：
+
+1. **写配置文件**（就是老 `CONFIG_FILE` 指向的位置，默认 `/config/qbitfm.json`）：
+
+   ```bash
+   cat > config/qbitfm.json <<'JSON'
+   {
+     "listen": "0.0.0.0:18099",
+     "qbitUrl": "http://127.0.0.1:10001",
+     "qbitUser": "",
+     "qbitPass": "",
+     "pathMap": {},
+     "sessionTTL": "168h",
+     "rotateGrace": "10m",
+     "timeoutSeconds": 30
+   }
+   JSON
+   chmod 600 config/qbitfm.json
+   ```
+
+   对应关系：`LISTEN_ADDR`→`listen`、`QBIT_URL`→`qbitUrl`、`QBIT_USER`→`qbitUser`、`QBIT_PASS`→`qbitPass`、
+   `PATH_MAP`（逗号分隔 `from=to`）→`pathMap` 对象。
+
+2. **写令牌文件**（想保留原令牌，书签/脚本就都不用改）：
+
+   ```bash
+   printf '%s\n' '旧 TOKEN 的值' > config/token
+   chmod 600 config/token
+   ```
+
+   从没设过 `TOKEN` 的老部署跳过这步——启动时会自动生成并打印。
+
+3. **删环境变量**：compose 删整个 `environment:` 段；`docker run -e`、systemd `Environment=` 与 `EnvironmentFile=`、`.env` 文件里的旧变量全删。然后重启进程。
+
+验收：启动日志出现 `config=/config/qbitfm.json listen=… token=file`，且 `docker exec qbitfm /qbitfm -print-token` 打印的令牌与老部署一致（第 2 步做过的话）。

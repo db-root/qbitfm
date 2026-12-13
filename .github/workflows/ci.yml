@@ -20,6 +20,16 @@ jobs:
           out=$(gofmt -l .)
           if [ -n "$out" ]; then echo "需要 gofmt: $out"; exit 1; fi
 
+      - name: 去环境变量自检（配置只走配置文件）
+        run: |
+          set -eu
+          # 1) 源码里不得再读环境变量
+          if grep -n 'os.Getenv' *.go; then echo "源码里还残留 os.Getenv"; exit 1; fi
+          # 2) 部署件里不得有 ENV 配置项
+          if grep -rnE '^[[:space:]]*ENV[[:space:]]' Dockerfile Dockerfile.runtime docker-compose.yaml packaging/; then
+            echo "部署件里还残留 ENV 配置项"; exit 1
+          fi
+
       - name: vet
         run: go vet ./...
 
@@ -49,8 +59,19 @@ jobs:
           touch "/tmp/qbit-fixture/vol2/1000/qbit/电视剧/缺一集.2025.S01/e1.mkv"
           touch "/tmp/qbit-fixture/vol2/1000/qbit/电视剧/正常剧.E01/x.mp4"
 
-          ./qbitfm -addr 127.0.0.1:28080 -qbit http://127.0.0.1:18999 -token ci \
-            -pathmap /vol2/1000/qbit=/tmp/qbit-fixture/vol2/1000/qbit > /tmp/qbitfm.log 2>&1 &
+          # 配置只有一个来源：配置文件 + 令牌文件（环境变量一律不读）
+          mkdir -p /tmp/qbitfm-ci
+          cat > /tmp/qbitfm-ci/config.json <<'JSON'
+          {
+            "listen": "127.0.0.1:28080",
+            "qbitUrl": "http://127.0.0.1:18999",
+            "pathMap": {"/vol2/1000/qbit": "/tmp/qbit-fixture/vol2/1000/qbit"}
+          }
+          JSON
+          printf '%s\n' 'ci-token-0123456789abcdef' > /tmp/qbitfm-ci/token
+          chmod 600 /tmp/qbitfm-ci/config.json /tmp/qbitfm-ci/token
+
+          ./qbitfm -config /tmp/qbitfm-ci/config.json > /tmp/qbitfm.log 2>&1 &
           APP_PID=$!
           trap 'kill $APP_PID $MOCK_PID 2>/dev/null || true' EXIT
 
@@ -60,7 +81,8 @@ jobs:
           done
           curl -fsS http://127.0.0.1:28080/healthz
 
-          code=$(curl -s -o /tmp/audit.json -w '%{http_code}' "http://127.0.0.1:28080/api/audit?token=ci")
+          code=$(curl -s -o /tmp/audit.json -w '%{http_code}' \
+            -H 'X-Token: ci-token-0123456789abcdef' http://127.0.0.1:28080/api/audit)
           echo "GET /api/audit -> HTTP $code"
           head -c 600 /tmp/audit.json; echo
           test "$code" = "200"

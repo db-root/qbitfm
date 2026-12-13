@@ -29,7 +29,7 @@ qBittorrent 不会主动扫描磁盘，飞牛影视/相册等应用删文件时�
 - **完整补齐（v0.5.0）**：在「部分缺失」行展开的明细区里一键「重新校验并补齐」——先把被设为「不下载」的文件恢复成正常优先级，再让 qBittorrent 全量校验，然后**开始下载缺失的文件**（只补缺的，不重下整个包）；「整包缺失」行给文案更重的「整包重下」。确认框写明总体积 / 缺失体积 / 会占带宽与磁盘 IO / PT 计入下载量，一次最多 3 个（服务端强制）
 - **强制校验（v0.5.0）**：「完好 / 未下完 / 无法判断」的行也能对单个种子跑一次真校验，**只校验、不下载**，用来发现「文件在、内容被损坏或被顶替」（巡检只 stat，抓不到这类问题）
 - **已禁用文件可见（v0.5.0）**：行上黄色标签「已禁用 N 个文件」提示该种子有文件在 qBittorrent 里被设为「不下载」；点「重新校验并补齐」会自动全部恢复
-- **界面里改连接信息（v0.4.0）**：顶栏「设置」里查看 / 测试 / 修改 qBittorrent 地址、用户名、密码，保存**立即生效**（不用改 `.env`、不用重启容器）；密码只存进权限 `0600` 的配置文件，任何接口与日志都不回显
+- **界面里改连接信息（v0.4.0）**：顶栏「设置」里查看 / 测试 / 修改 qBittorrent 地址、用户名、密码（以及监听地址、路径映射、TTL），保存**立即生效**（改 `listen` 需重启进程）；密码只存进权限 `0600` 的配置文件，任何接口与日志都不回显
 - **明暗主题与中英文界面（v0.7.0）**：默认跟随系统深浅色，一键切换并记忆；界面支持 中/EN 切换（表头、统计卡、弹窗、提示全覆盖），切换不丢筛选/展开/排序/列宽
 - **只读挂载即可运行**：删文件行为由 qBittorrent 自己执行，本工具不需要写权限
 - **单二进制 + 内嵌前端**：无 Node/Python 依赖，镜像 10MB 以内
@@ -128,33 +128,33 @@ qbitfm 只通过 **qBittorrent WebUI API** 与 qbit 对话，所以第一步是�
 | 独立容器（bridge 网络） | 容器的出口网段，通常是 Docker 网桥，如 `172.17.0.0/16`、`172.18.0.0/16` |
 | 另一台设备 | 该设备的局域网 IP，如 `192.168.1.0/24`；走 Tailscale 时填 `100.64.0.0/10` |
 
-> **最容易踩的坑**：容器里写 `QBIT_URL=http://127.0.0.1:10001`，但容器不是 host 网络——容器里的 `127.0.0.1` 是容器自己，请求根本到不了 qbit，白名单里的 `127.0.0.1` 也不会生效。这种组合要么改成 `network_mode: host`，要么把 `QBIT_URL` 写成宿主的局域网 / Tailscale IP（如 `http://192.168.1.5:10001`），并把该 IP 段加进白名单。
+> **最容易踩的坑**：配置文件里写 `"qbitUrl": "http://127.0.0.1:10001"`，但容器不是 host 网络——容器里的 `127.0.0.1` 是容器自己，请求根本到不了 qbit，白名单里的 `127.0.0.1` 也不会生效。这种组合要么改成 `network_mode: host`，要么把 `qbitUrl` 写成宿主的局域网 / Tailscale IP（如 `http://192.168.1.5:10001`），并把该 IP 段加进白名单。
 
 免登录模式的好处：配置里不存密码，qbit 侧也不用加账号。代价是白名单一改就失效，且默认「同网段即可读」——**只在内网/可信网段这么用**。
 
 ### 方式 B：账号密码（v0.3.0 起）
 
-跨网段、跨机器，或者不想开白名单时用。设两个环境变量即可：
+跨网段、跨机器，或者不想开白名单时用。在配置文件的 `qbitUser` / `qbitPass` 里填上即可（配置文件是唯一来源，没有环境变量）：
 
-```yaml
-environment:
-  - QBIT_USER=qbitfm
-  - QBIT_PASS=换成你的密码
+```json
+{
+  "qbitUser": "qbitfm",
+  "qbitPass": "换成你的密码"
+}
 ```
 
 工具会先 `POST /api/v2/auth/login` 换取 SID Cookie，之后所有请求都带着它；遇到 401/403（SID 过期、qbit 重启过）会**自动清空登录态、重新登录一次、再重放原请求**，不需要你手动干预。
 
 建议在 qbit 里**为本工具单独建一个账号**：qBittorrent 的 WebUI 账号目前没有细粒度只读权限，但独立账号至少能做到「随时单独吊销、不影响你自己的登录」，也方便从访问日志里区分来源。
 
-> 两个必须成对配置：只填 `QBIT_USER` 不填 `QBIT_PASS` 时，启动日志会打印警告，巡检会直接失败（登录不通过）。
+> 两个必须成对配置：只填 `qbitUser` 不填 `qbitPass` 时，启动日志会打印警告，巡检会直接失败（登录不通过）。
 
 ### WebUI 端口
 
-qBittorrent WebUI 默认端口是 **8080**；本项目示例统一用 **10001**（qbittorrent-nox 自定义端口的常见值）。你改过 qbit 的 WebUI 端口，就要同步改 `QBIT_URL`：
+qBittorrent WebUI 默认端口是 **8080**；本项目示例统一用 **10001**（qbittorrent-nox 自定义端口的常见值）。你改过 qbit 的 WebUI 端口，就要同步改配置文件里的 `qbitUrl`：
 
-```yaml
-- QBIT_URL=http://127.0.0.1:8080     # qbit 默认端口
-- QBIT_URL=http://127.0.0.1:10001    # 本项目示例
+```json
+{ "qbitUrl": "http://127.0.0.1:8080" }
 ```
 
 在**工具所在的容器/主机里**（不是你自己电脑上）验证连通性：
@@ -172,6 +172,8 @@ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:10001/api/v2/app/versi
 
 ### 方式一：Docker Compose（推荐）
 
+没有 `environment` 段：qbitfm **不读任何环境变量**，配置全在挂载进去的配置文件里。
+
 ```yaml
 services:
   qbitfm:
@@ -179,41 +181,41 @@ services:
     container_name: qbitfm
     restart: unless-stopped
     network_mode: host          # 直接访问宿主机上的 qBittorrent WebUI
-    environment:
-      - LISTEN_ADDR=0.0.0.0:18099
-      - QBIT_URL=http://127.0.0.1:10001
-      # 不需要设 TOKEN：首次启动自动生成到 /config/token，界面里可直接轮换
-      - CONFIG_FILE=/config/qbitfm.json
     volumes:
       - /vol2/1000/qbit:/vol2/1000/qbit:ro   # 必须与 qBittorrent 的保存路径一致
+      - ./config:/config                     # 配置文件 + 令牌文件都在这里（首次启动自动生成）
 ```
 
 ```bash
 docker compose up -d
-# 首次进入：先看启动日志里自动生成的令牌
-docker logs qbitfm | grep 访问令牌
-# 用「一次性引导」地址打开：校验成功后 302 到不带令牌的 /，地址栏不会留下令牌
+# 首次启动会自动生成 ./config/qbitfm.json（0600）与 ./config/token（0600）
+# 把 qbitUrl / qbitUser / qbitPass 填进 ./config/qbitfm.json，然后重启容器
+docker compose restart qbitfm
+# 取令牌 + 用「一次性引导」地址打开（校验成功后 302 到不带令牌的 /）
+docker exec qbitfm /qbitfm -print-token
 # http://<NAS-IP>:18099/?token=<上面的令牌>
 # 之后直接开 http://<NAS-IP>:18099/ 即可（会话 Cookie 已生效）
 ```
 
+> 容器内默认用 `-config /config/qbitfm.json`（镜像 ENTRYPOINT 已带上），监听地址写在配置文件的 `listen` 里（首次生成的默认值是 `0.0.0.0:18099`，容器内可直接访问）。
+
 > **挂载路径必须和 qBittorrent 里的保存路径一致**。qbit 里是 `/vol2/1000/qbit/...`，容器里就必须能看到同一个绝对路径，否则所有种子都会误判成「整包缺失」。
 
-如果容器内路径与 qbit 报告的不一致（例如想挂到 `/data`），用 `PATH_MAP` 转换：
+如果容器内路径与 qbit 报告的不一致（例如想挂到 `/data`），用配置文件里的 `pathMap` 转换：
 
-```yaml
-      - PATH_MAP=/vol2/1000/qbit=/data/qbit
+```json
+{ "pathMap": {"/vol2/1000/qbit": "/data/qbit"} }
 ```
 
 ### 方式二：直接跑二进制
 
 ```bash
 make build        # 需要 Go 1.22+
-./qbitfm \
-  -addr 0.0.0.0:18099 \
-  -qbit http://127.0.0.1:10001 \
-  -token "$(openssl rand -hex 16)"
+./qbitfm -config ~/.config/qbitfm/config.json
+# 首次启动会自动生成该配置文件（0600）与 token（0600），按需改 qbitUrl / listen 后重启
 ```
+
+启动参数只有四个：`-config`（配置文件路径）、`-version`、`-print-token`、`-rotate-token`。其余全部在配置文件里。
 
 ### 方式三：本地开发（无 NAS 也能跑界面）
 
@@ -221,26 +223,101 @@ make build        # 需要 Go 1.22+
 
 ```bash
 python3 mock/qbit_mock.py &          # 假 qbit，监听 18999（GET /__calls 可看写接口调用记录）
-go run . -addr 127.0.0.1:28080 -qbit http://127.0.0.1:18999 \
-         -token dev -pathmap /vol2/1000/qbit=/tmp/qbit-mock/vol2/1000/qbit
+cat > /tmp/qbitfm-dev.json <<'JSON'
+{
+  "listen": "127.0.0.1:28080",
+  "qbitUrl": "http://127.0.0.1:18999",
+  "pathMap": {"/vol2/1000/qbit": "/tmp/qbit-mock/vol2/1000/qbit"}
+}
+JSON
+go run . -config /tmp/qbitfm-dev.json
 ```
 
 ---
 
 ## 配置
 
-启动参数或环境变量（参数优先）：
+**配置只有一个来源：配置文件。** 程序不读取任何环境变量；启动参数只有四个 CLI 开关：
 
-| 参数 | 环境变量 | 默认值 | 说明 |
-|---|---|---|---|
-| `-addr` | `LISTEN_ADDR` | `127.0.0.1:18080` | 监听地址，容器里通常设 `0.0.0.0:18099` |
-| `-qbit` | `QBIT_URL` | `http://127.0.0.1:10001` | qBittorrent WebUI 地址 |
-| `-token` | `TOKEN` | 空（自动生成） | 访问令牌；留空时自动生成 32 位随机串、保存到配置目录并打印在启动日志 |
-| `-pathmap` | `PATH_MAP` | 空 | 路径映射，逗号分隔 `from=to`，可多组 |
-| `-qbit-user` | `QBIT_USER` | 空（＝IP 白名单模式） | qBittorrent WebUI 用户名；填了就走账号密码登录 |
-| `-qbit-pass` | `QBIT_PASS` | 空 | qBittorrent WebUI 密码，与 `QBIT_USER` 成对使用 |
+| 参数 | 说明 |
+|---|---|
+| `-config` | 配置文件路径。默认按环境自适应：容器内 `/config/qbitfm.json`、二进制 `~/.config/qbitfm/config.json`、兜底 `/etc/qbitfm/config.json` |
+| `-print-token` | 打印当前访问令牌（读令牌文件）后退出 |
+| `-rotate-token` | 生成新令牌并写入令牌文件后退出（重启服务后生效） |
+| `-version` | 打印版本与构建信息后退出 |
 
-> `QBIT_USER` 与 `QBIT_PASS` **必须成对配置**：只配 user 不配 pass，登录会失败（启动日志会告警）。两者都留空时按「IP 白名单免登录」访问，详见 [qBittorrent 侧准备](#qbittorrent-侧准备)。
+### 配置文件（唯一来源）
+
+```json
+{ "listen": "0.0.0.0:18099", "qbitUrl": "http://127.0.0.1:10001", "qbitUser": "", "qbitPass": "", "pathMap": {"/vol2/1000/qbit": "/data/qbit"}, "sessionTTL": "168h", "rotateGrace": "10m", "timeoutSeconds": 30 }
+```
+
+| 字段 | 默认值 | 说明 |
+|---|---|---|
+| `listen` | 容器内 `0.0.0.0:18099`，二进制 `127.0.0.1:18080` | 监听地址（按是否容器自适应，配置文件写了就以它为准）。**改完需要重启进程才生效** |
+| `qbitUrl` | `http://127.0.0.1:10001` | qBittorrent WebUI 地址 |
+| `qbitUser` | 空（＝IP 白名单模式） | qBittorrent WebUI 用户名；填了就走账号密码登录 |
+| `qbitPass` | 空 | qBittorrent WebUI 密码，与 `qbitUser` 成对使用 |
+| `pathMap` | `{}` | 路径映射对象 `{"from": "to"}`；也兼容旧的字符串数组 `["/a=/b"]` |
+| `sessionTTL` | `168h` | 会话 Cookie 有效期 |
+| `rotateGrace` | `10m` | 旧令牌轮换后的宽限期 |
+| `timeoutSeconds` | `30` | 访问 qBittorrent 的单请求超时 |
+
+- 全部字段可省略；省略即用内置默认值。
+- 首次启动若文件不存在，**程序会自动创建一份带默认值的配置文件**（权限 `0600`），qbit 连接随后就写在里面。
+- 文件解析失败时**不阻断启动**：按默认值起来，同时把原因写进启动日志与界面的「配置文件有问题」提示（`/api/session` 的 `configError`）。
+- 未知字段会被忽略，但启动日志会提示一句，方便发现拼写错误。
+
+> `qbitUser` 与 `qbitPass` **必须成对配置**：只配 user 不配 pass，登录会失败（启动日志会告警）。两者都留空时按「IP 白名单免登录」访问，详见 [qBittorrent 侧准备](#qbittorrent-侧准备)。
+
+### 访问令牌（只来自令牌文件）
+
+- 令牌文件固定是 **配置文件同目录下的 `token`**（权限 `0600`）：`/config/qbitfm.json` → `/config/token`。
+- 文件不存在时启动会自动生成一个 32 位随机令牌并写入；重启/升级复用同一个，书签不会失效。
+- 目录不可写（只读容器没挂 `/config`）时令牌只在本次运行生效，日志会明确警告。</br>需要固定令牌就把配置文件放到可写目录，别用环境变量——**没有 `TOKEN` 这个入口了**。
+
+> **备份 = 备份 `config/` 目录**：qbit 地址、账号、密码、路径映射、令牌全在里面。
+
+### 从 0.8.0 及更早版本迁移
+
+老部署的配置在环境变量里（`TOKEN` / `QBIT_URL` / `QBIT_USER` / `QBIT_PASS` / `LISTEN_ADDR` / `PATH_MAP` / `CONFIG_FILE`），新版**一个都不读**。升级按下面三步做，值不会丢：
+
+1. **把旧值一次性写进配置文件**（路径就是老部署的 `CONFIG_FILE`，没设过就是 `/config/qbitfm.json`）：
+
+   ```bash
+   # Docker 老部署：把下面这份写进宿主机的 ./config/qbitfm.json（0600）
+   cat > config/qbitfm.json <<'JSON'
+   {
+     "listen": "0.0.0.0:18099",
+     "qbitUrl": "http://100.80.0.2:10001",
+     "qbitUser": "qbitfm",
+     "qbitPass": "换成旧 QBIT_PASS 的值",
+     "pathMap": {"/vol2/1000/qbit": "/data/qbit"},
+     "sessionTTL": "168h",
+     "rotateGrace": "10m",
+     "timeoutSeconds": 30
+   }
+   JSON
+   chmod 600 config/qbitfm.json
+   ```
+
+   字段对应关系：`LISTEN_ADDR`→`listen`、`QBIT_URL`→`qbitUrl`、`QBIT_USER`→`qbitUser`、`QBIT_PASS`→`qbitPass`、`PATH_MAP`（逗号分隔 `from=to`）→`pathMap` 对象。
+
+2. **把旧令牌写进令牌文件**（老部署若设过 `TOKEN`，直接沿用同一个值，书签和脚本都不用改）：
+
+   ```bash
+   printf '%s\n' '旧 TOKEN 的值' > config/token
+   chmod 600 config/token
+   ```
+
+   没设过 `TOKEN` 的老部署什么都不用做：启动时会自动生成并打印在日志里。
+
+3. **删掉环境变量**（这是重点：留着它们不但没用，还会让人误以为还在生效）：
+   - Docker Compose：删掉整个 `environment:` 段，只保留 `volumes`（要含 `./config:/config`）
+   - `docker run -e` / systemd `Environment=` / `.env` 文件里的 `TOKEN`、`QBIT_*`、`LISTEN_ADDR`、`PATH_MAP`、`CONFIG_FILE` 全部删除
+   - 之后重启进程：`docker compose up -d`（或 `systemctl restart qbitfm`）
+
+启动日志会明确打印 `config=<路径> listen=<地址> token=<file|temp|none>`，看到这些就说明配置来自文件了。
 
 鉴权分两种入口，浏览器地址栏里**永远不出现令牌**：
 
@@ -251,24 +328,18 @@ go run . -addr 127.0.0.1:28080 -qbit http://127.0.0.1:18999 \
 
 ### 在界面里改连接信息（v0.4.0+）
 
-不想每次改地址/密码都编辑 `.env` 重启容器，可以在页面顶栏点 **设置**：
+页面顶栏点 **设置**，改的就是那个配置文件本身（保存 = 写回同一个文件）：
 
 ![连接设置](docs/images/config-ui.png)
 
-- 能改：qBittorrent 地址、用户名、密码（勾「清空密码并改用 IP 白名单」可切回免登录模式）
-- 只读展示：当前配置来源（配置文件 / 环境变量）、配置文件路径、访问令牌是否启用
-- 「测试连接」只试不存，会回显 qBittorrent 版本与种子数；「保存」写盘后**立即生效**并自动重扫一次
-- **优先级：配置文件 > 环境变量**。配置文件存在就以它为准（`QBIT_URL` / `QBIT_USER` / `QBIT_PASS` 会被忽略）；删掉配置文件、重启进程即回到环境变量
-- **访问令牌**：留空时自动生成 32 位随机串并保存到 `<配置目录>/token`（`0600`），重启与升级后保持不变，同时打印在启动日志里；显式设置 `TOKEN` 时以环境变量为准
-- **令牌轮换**：来源是令牌文件时，设置页有「轮换访问令牌」——需输入当前令牌二次确认，新令牌可留空自动生成；新令牌**只显示一次**，旧令牌保留 10 分钟宽限，当前浏览器立即换发新会话、不会被踢出去。来源是 `TOKEN` 环境变量时该面板只读，并明确提示「由 TOKEN 环境变量提供，界面不可修改」
+- 能改：`qbitUrl` / `qbitUser` / `qbitPass`（勾「清空密码并改用 IP 白名单」可切回免登录模式）、`listen`、`pathMap`、`sessionTTL`、`rotateGrace`、`timeoutSeconds`
+- 只读展示：配置文件路径、访问令牌是否启用、令牌来源
+- 「测试连接」只试不存，会回显 qBittorrent 版本与种子数；「保存」写盘后**立即生效**（`pathMap`/`TTL`/`超时`/`qbit` 都即时生效）并自动重扫一次
+- **`listen` 是唯一的例外**：保存后提示「重启进程后生效」，程序不会偷偷重启自己
+- 界面上写了非法值（`listen` 不是 `host:port`、时长写成 `7days`、超时越界）会**当场 400 报错**，绝不悄悄退回默认值
+- 配置文件本身有毛病（坏 JSON、字段类型错）时，设置页会显示「配置文件有问题：…」，同时启动日志与 `/api/session` 的 `configError` 里也有
 - 界面**没有**、也不会有「关闭鉴权」开关
 - 密码只落在配置文件里（权限 `0600`，原子写入），接口只返回「是否已设置」布尔值，日志里也不会出现
-
-配置文件默认 `/config/qbitfm.json`（`-config` / `CONFIG_FILE` 可改），内容形如：
-
-```json
-{"qbitUrl":"http://127.0.0.1:10001","qbitUser":"admin","qbitPass":"********"}
-```
 
 > 容器是 `read_only: true`，所以**必须把可写目录挂到 `/config`** 才能保存；没挂时界面照样能打开、能测试，但输入框禁用并提示原因（只读）。挂载方法见 [docs/DEPLOY.md](docs/DEPLOY.md#用界面改连接信息v040)。
 
@@ -292,16 +363,16 @@ go run . -addr 127.0.0.1:28080 -qbit http://127.0.0.1:18999 \
 | POST | `/api/torrents/resume` | 继续种子，form 参数 `hashes=…` |
 | POST | `/api/torrents/fill` | **完整补齐**：filePrio（恢复全部文件优先级）→ recheck → start，form 参数 `hashes=…`，一次最多 3 个，逐条回报 `error` |
 | POST | `/api/torrents/recheck` | **强制校验**：只校验、不发 start，form 参数 `hashes=…`，一次最多 3 个 |
-| GET | `/api/config` | 查看当前连接信息（来源 / 地址 / 用户名 / 是否已设密码 / 能否保存），不回显密码 |
+| GET | `/api/config` | 查看配置文件内容（listen / qbit 地址 / 用户名 / 是否已设密码 / pathMap / TTL / 超时 / 能否保存 / configError），不回显密码 |
 | POST | `/api/config/test` | 只测试连接，JSON 体 `{qbitUrl,qbitUser,qbitPass}`；失败也返回 200 + 可读原因 |
-| POST | `/api/config` | 保存连接信息并立即生效（JSON 同上，可加 `clearPass:true`）；目录不可写返回 409 |
+| POST | `/api/config` | 保存到配置文件并立即生效（可带 `listen`/`pathMap`/`sessionTTL`/`rotateGrace`/`timeoutSeconds`/`clearPass`）；非法值 400、目录不可写 409 |
 
 ```bash
 # CLI/脚本用 X-Token 头（地址栏的 ?token= 只用于浏览器一次性引导）
 curl -s -H "X-Token: $TOKEN" "http://127.0.0.1:18099/api/audit?refresh=1" \
   | jq '{total,ok,partial,zombie,zombieBytes}'
 
-# 取当前令牌（忘了令牌时用这个；环境变量来源也会打印）
+# 取当前令牌（忘了令牌时用这个：读的就是配置文件同目录的 token 文件）
 qbitfm -print-token                          # 二进制 / systemd
 docker exec qbitfm /qbitfm -print-token      # Docker（容器名按实际替换）
 /var/apps/qbitfm/cmd/token                   # 飞牛 FPK
@@ -317,7 +388,7 @@ docker exec qbitfm /qbitfm -print-token      # Docker（容器名按实际替换
 ## 安全说明
 
 - 建议 **只监听内网**，或前置反代加 HTTPS 与身份验证
-- `TOKEN` 默认就是**开启**的：留空也会自动生成（不再有「空 = 无鉴权」的裸奔状态）；想固定令牌就在环境变量里显式设置。这个界面能删种子，虽然默认不删文件，但仍属破坏性操作
+- 鉴权默认就是**开启**的：首次启动会自动生成令牌并写进令牌文件（不存在「空 = 无鉴权」的裸奔状态）；想固定令牌就往 `token` 文件里写自己的值。这个界面能删种子，虽然默认不删文件，但仍属破坏性操作
 - 容器只挂载 **只读** 数据卷：工具本身不做文件删除；`deleteFiles=true` 时是 qBittorrent 在自己进程权限下删文件
 - 不要把带 token 的 URL 发到公共渠道；令牌泄露后优先在界面轮换（旧令牌 10 分钟后失效），或 `qbitfm -rotate-token` 后重启
 - 会话 Cookie 是 `HttpOnly`，页面脚本读不到；但内网 HTTP 下浏览器仍会明文发送 Cookie，对公网暴露时请务必在反代终止 TLS 并转发 `X-Forwarded-Proto: https`
@@ -337,16 +408,20 @@ docker exec qbitfm /qbitfm -print-token      # Docker（容器名按实际替换
    # 有文件 = 路径对得上；No such file = 没挂载或挂错了
    ```
 
-2. 路径确实不同（比如想让容器只看到 `/data/qbit`），用 `PATH_MAP` 转换：
+2. 路径确实不同（比如想让容器只看到 `/data/qbit`），用配置文件的 `pathMap` 转换：
 
    ```yaml
+   # compose（只挂卷，没有 environment）
    volumes:
      - /vol2/1000/qbit:/data/qbit:ro
-   environment:
-     - PATH_MAP=/vol2/1000/qbit=/data/qbit
    ```
 
-   多组映射用逗号分隔：`PATH_MAP=/vol2/1000/qbit=/data/qbit,/vol1/1000/media=/data/media`。映射只改前缀，后半段原样拼接，所以 `/vol2/1000/qbit/电影/x.mkv` 会变成 `/data/qbit/电影/x.mkv`。
+   ```json
+   // config/qbitfm.json 里加一行
+   { "pathMap": {"/vol2/1000/qbit": "/data/qbit"} }
+   ```
+
+   多组映射就写多个键：`{"pathMap": {"/vol2/1000/qbit": "/data/qbit", "/vol1/1000/media": "/data/media"}}`（界面里也是每行一个 `from=to`）。映射只改前缀，后半段原样拼接，所以 `/vol2/1000/qbit/电影/x.mkv` 会变成 `/data/qbit/电影/x.mkv`。
 
 3. 页面每行都显示「保存于 `<save_path>`」，展开缺失明细能看到工具实际 stat 的完整路径——把那个路径拿去 `ls` 一次，立刻就知道是挂载问题还是映射问题。
 
@@ -354,9 +429,9 @@ docker exec qbitfm /qbitfm -print-token      # Docker（容器名按实际替换
 
 按顺序排查：
 
-- **403**：网络通了但没被授权。白名单没放行这个来源 IP（或没勾「跳过认证」），也可能开了账号密码但没配 `QBIT_USER`/`QBIT_PASS`
+- **403**：网络通了但没被授权。白名单没放行这个来源 IP（或没勾「跳过认证」），也可能开了账号密码但配置文件里没填 `qbitUser`/`qbitPass`
 - **容器里 `127.0.0.1` 不生效**：`127.0.0.1` 在容器里指容器自己。不是 `network_mode: host` 就必须写宿主的局域网 / Tailscale IP，并把该 IP 段加进白名单
-- **端口写错**：qbit WebUI 默认 8080，本项目示例是 10001；改过端口就要同步 `QBIT_URL`
+- **端口写错**：qbit WebUI 默认 8080，本项目示例是 10001；改过端口就要同步配置文件里的 `qbitUrl`
 - **连不上（`000`）**：qbit 没起、监听在 `127.0.0.1` 而非 `0.0.0.0`、或防火墙拦了。用 `curl -s -o /dev/null -w '%{http_code}\n' http://<qbit地址>/api/v2/app/version` 先定位是哪一层
 
 **Q：种子一直卡在 `stalledDL`、0 个 peer，也不报错？**

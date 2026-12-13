@@ -6,8 +6,8 @@
 # 两个必须守住的约定（改坏会导致升级丢数据 / 令牌轮换失效）：
 #   1. 安装目录 /var/apps/qbitfm 在升级时被整体替换，所以需要长期保留的东西必须落在
 #      etc/ 与 var/ —— 它们在飞牛上是指向 @appconf / @appdata 的符号链接，升级不动。
-#   2. 启动脚本只设 CONFIG_FILE，绝不设 TOKEN 环境变量：环境变量优先级最高，一旦设了，
-#      UI 里的「轮换访问令牌」就变成只读，用户永远无法自救。
+#   2. 启动脚本只传 -config：qbitfm 不读任何环境变量，配置（含 listen 与 qbit 账号密码）
+#      全在 etc/qbitfm.json，令牌全在 etc/token。
 set -u
 
 APP_NAME="qbitfm"
@@ -49,11 +49,20 @@ LOG_DIR="$VAR_DIR/logs"
 LOG_FILE="$LOG_DIR/qbitfm.log"
 PID_FILE="$VAR_DIR/qbitfm.pid"
 
-SERVICE_PORT="${QBITFM_PORT:-${DEFAULT_PORT}}"
-BIND_ADDR="${QBITFM_BIND:-0.0.0.0}"
-
 # 飞牛的持久化根：/vol1/@app<kind>/<app>
+# 注意：QBITFM_APP_ROOT / QBITFM_PERSIST_BASE 只用于「本机演练」时改目录布局，
+# 它们只影响脚本自己的路径解析，绝不传给 qbitfm 进程（进程只吃 -config 指定的配置文件）。
 PERSIST_BASE="${QBITFM_PERSIST_BASE:-/vol1}"
+
+# read_listen：从配置文件读 listen（如 0.0.0.0:18099）。配置是唯一来源，脚本不读环境变量。
+read_listen() {
+	[ -f "$CONFIG_FILE" ] || return 1
+	sed -n 's/.*"listen"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$CONFIG_FILE" | head -n 1
+}
+
+# SERVICE_PORT：/healthz 探活端口，取自配置文件 listen 的端口部分；没有配置时用默认端口。
+SERVICE_PORT=$(read_listen 2>/dev/null | sed -n 's/.*:\([0-9][0-9]*\)$/\1/p') || true
+[ -n "${SERVICE_PORT:-}" ] || SERVICE_PORT="$DEFAULT_PORT"
 
 persist_dir_of() { # $1 = appdata | appconf | apphome | apptemp
 	printf '%s\n' "${PERSIST_BASE}/@$1/${APP_NAME}"

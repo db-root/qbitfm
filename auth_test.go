@@ -21,10 +21,14 @@ func testEnv(t *testing.T, token string) string {
 	tokenMu.Lock()
 	saved := cfg
 	cfg = config{
+		addr:        defaultListenAddr(),
+		qbit:        defaultQbitURL,
 		token:       token,
 		tokenSource: "generated:" + tokenFilePath(cfgPath),
 		tokenPath:   tokenFilePath(cfgPath),
 		configFile:  cfgPath,
+		source:      "file",
+		timeout:     defaultTimeoutSeconds * time.Second,
 		sessionTTL:  time.Hour,
 		rotateGrace: 10 * time.Minute,
 		pathMap:     map[string]string{},
@@ -450,47 +454,51 @@ func TestTokenRotateRequiresReauth(t *testing.T) {
 	}
 }
 
-// env 来源只读：界面轮换必须 403 且给出明确原因，绝不提供「关闭鉴权」。
-func TestTokenRotateEnvReadOnly(t *testing.T) {
-	cfgPath := testEnv(t, "env-token")
+// 环境变量来源已彻底移除：历史值 "env" 不再有分支，界面/接口也不会再提「环境变量」。
+func TestTokenSourceEnvRemoved(t *testing.T) {
+	cfgPath := testEnv(t, "legacy-token")
 	tokenMu.Lock()
-	cfg.tokenSource = "env"
+	cfg.tokenSource = "env" // 模拟旧版残留状态
 	cfg.tokenPath = ""
 	tokenMu.Unlock()
 
 	mux := newMux()
-	body := strings.NewReader(`{"currentToken":"env-token","newToken":""}`)
+	body := strings.NewReader(`{"currentToken":"legacy-token","newToken":""}`)
 	req := httptest.NewRequest(http.MethodPost, "/api/token/rotate", body)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set(csrfHeader, csrfHeaderValue)
-	req.Header.Set("X-Token", "env-token")
+	req.Header.Set("X-Token", "legacy-token")
 	w := doReq(mux, req)
 	if w.Code != http.StatusForbidden {
-		t.Fatalf("env 来源轮换应 403，得到 %d", w.Code)
+		t.Fatalf("未知来源轮换应 403，得到 %d", w.Code)
 	}
-	if !strings.Contains(w.Body.String(), "TOKEN 环境变量") {
-		t.Fatalf("文案应说明由 TOKEN 环境变量提供，得到 %s", w.Body.String())
+	if strings.Contains(w.Body.String(), "环境变量") {
+		t.Fatalf("文案不应再提环境变量，得到 %s", w.Body.String())
 	}
 	if _, err := os.Stat(tokenFilePath(cfgPath)); !os.IsNotExist(err) {
-		t.Fatalf("env 来源不得写令牌文件，err=%v", err)
+		t.Fatalf("不可写来源不得写令牌文件，err=%v", err)
 	}
 
-	// /api/session 也要如实报告不可轮换
+	// /api/session：来源归一成 none（不是 env），且不再出现环境变量文案
 	sess := doReq(mux, func() *http.Request {
 		r := httptest.NewRequest(http.MethodGet, "/api/session", nil)
-		r.Header.Set("X-Token", "env-token")
+		r.Header.Set("X-Token", "legacy-token")
 		return r
 	}())
 	var sr struct {
 		CanRotate bool   `json:"canRotate"`
 		Source    string `json:"tokenSource"`
 		Reason    string `json:"rotateBlockedReason"`
+		Desc      string `json:"tokenSourceDesc"`
 	}
 	if err := json.Unmarshal(sess.Body.Bytes(), &sr); err != nil {
 		t.Fatal(err)
 	}
-	if sr.CanRotate || sr.Source != "env" || !strings.Contains(sr.Reason, "环境变量") {
-		t.Fatalf("/api/session 应报告 env 只读，得到 %+v", sr)
+	if sr.CanRotate || sr.Source != "none" {
+		t.Fatalf("/api/session 应把未知来源报告为 none，得到 %+v", sr)
+	}
+	if strings.Contains(sr.Reason+sr.Desc, "环境变量") {
+		t.Fatalf("会话接口不应再提环境变量，得到 %+v", sr)
 	}
 }
 
@@ -590,18 +598,11 @@ func TestTokenCLI(t *testing.T) {
 	cfgPath := filepath.Join(dir, "qbitfm.json")
 
 	// 没有令牌文件时 -print-token 返回 1
-	if code := printTokenCLI("", cfgPath); code != 1 {
+	if code := printTokenCLI(cfgPath); code != 1 {
 		t.Fatalf("无令牌文件时 -print-token 应返回 1，得到 %d", code)
 	}
-	// env 来源：-rotate-token 必须拒绝，且不创建文件
-	if code := rotateTokenCLI("env-token", cfgPath); code != 1 {
-		t.Fatalf("env 来源 -rotate-token 应返回 1，得到 %d", code)
-	}
-	if _, err := os.Stat(tokenFilePath(cfgPath)); !os.IsNotExist(err) {
-		t.Fatal("env 来源不得创建令牌文件")
-	}
-	// 文件来源：-rotate-token 写盘成功
-	if code := rotateTokenCLI("", cfgPath); code != 0 {
+	// -rotate-token 写盘成功（令牌只有文件来源）
+	if code := rotateTokenCLI(cfgPath); code != 0 {
 		t.Fatalf("-rotate-token 应成功，得到 %d", code)
 	}
 	b, err := os.ReadFile(tokenFilePath(cfgPath))
@@ -611,20 +612,21 @@ func TestTokenCLI(t *testing.T) {
 	if !tokenHexRe.MatchString(strings.TrimSpace(string(b))) {
 		t.Fatalf("CLI 生成的令牌应为 32 位十六进制，得到 %q", string(b))
 	}
-	if code := printTokenCLI("", cfgPath); code != 0 {
+	if code := printTokenCLI(cfgPath); code != 0 {
 		t.Fatalf("-print-token 应成功，得到 %d", code)
 	}
 }
 
-// env 来源也要能打印令牌值（否则用户丢了令牌只能改 .env 重建）。
-func TestPrintTokenCLIEnv(t *testing.T) {
+// 环境变量里的令牌不会被 -print-token 采用（令牌只认文件）。
+func TestPrintTokenCLIIgnoresEnv(t *testing.T) {
+	t.Setenv("TOKEN", "env-value-123")
 	dir := t.TempDir()
 	cfgPath := filepath.Join(dir, "qbitfm.json")
-	if code := printTokenCLI("env-value-123", cfgPath); code != 0 {
-		t.Fatalf("env 来源 -print-token 应返回 0，得到 %d", code)
+	if code := printTokenCLI(cfgPath); code != 1 {
+		t.Fatalf("没有令牌文件时 -print-token 应返回 1（不读环境变量），得到 %d", code)
 	}
 	if _, err := os.Stat(tokenFilePath(cfgPath)); !os.IsNotExist(err) {
-		t.Fatal("打印 env 令牌不得顺手创建令牌文件")
+		t.Fatal("打印令牌不得顺手创建令牌文件")
 	}
 }
 
@@ -647,7 +649,7 @@ func TestTokenPrintCommand(t *testing.T) {
 func TestTokenRotateWarnsQbitPassword(t *testing.T) {
 	cfgPath := testEnv(t, "old-token")
 	setConn("http://127.0.0.1:10001", "admin", "qb-secret-pass", "file")
-	defer setConn("", "", "", "env")
+	defer setConn(defaultQbitURL, "", "", "file")
 
 	if _, err := writeTokenFile(cfgPath, "old-token"); err != nil {
 		t.Fatal(err)
@@ -674,5 +676,196 @@ func TestTokenRotateWarnsQbitPassword(t *testing.T) {
 	b, _ := os.ReadFile(tokenFilePath(cfgPath))
 	if strings.TrimSpace(string(b)) != "qb-secret-pass" {
 		t.Fatalf("令牌应已写入，文件为 %q", string(b))
+	}
+}
+
+// ---------------- 配置文件是唯一来源：界面读写都必须落到同一个文件 ----------------
+
+// GET /api/config 要把配置文件里的 listen / pathMap / TTL / 超时都带回来。
+func TestConfigGetExposesFileFields(t *testing.T) {
+	testEnv(t, "tok-1")
+	connMu.Lock()
+	cfg.addr = "0.0.0.0:18099"
+	cfg.qbit = "http://192.168.1.5:10001"
+	cfg.user = "admin"
+	cfg.pass = "pw"
+	cfg.pathMap = map[string]string{"/vol2/1000/qbit": "/data/qbit"}
+	cfg.sessionTTL = time.Hour
+	cfg.rotateGrace = 5 * time.Minute
+	cfg.timeout = 15 * time.Second
+	connMu.Unlock()
+
+	req := httptest.NewRequest(http.MethodGet, "/api/config", nil)
+	req.Header.Set("X-Token", "tok-1")
+	w := doReq(newMux(), req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET /api/config 应 200，得到 %d", w.Code)
+	}
+	var v struct {
+		Listen         string            `json:"listen"`
+		QbitURL        string            `json:"qbitUrl"`
+		QbitUser       string            `json:"qbitUser"`
+		HasPass        bool              `json:"hasPass"`
+		PathMap        map[string]string `json:"pathMap"`
+		SessionTTL     string            `json:"sessionTTL"`
+		RotateGrace    string            `json:"rotateGrace"`
+		TimeoutSeconds int               `json:"timeoutSeconds"`
+		ConfigPath     string            `json:"configPath"`
+		ConfigError    string            `json:"configError"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &v); err != nil {
+		t.Fatal(err)
+	}
+	if v.Listen != "0.0.0.0:18099" || v.QbitURL != "http://192.168.1.5:10001" || v.QbitUser != "admin" {
+		t.Fatalf("回显字段不对：%+v", v)
+	}
+	if !v.HasPass {
+		t.Fatal("hasPass 应为 true（但绝不回显密码本身）")
+	}
+	if strings.Contains(w.Body.String(), "pw\"") || strings.Contains(w.Body.String(), "qbitPass") {
+		t.Fatalf("响应里绝不能出现密码，得到 %s", w.Body.String())
+	}
+	if v.PathMap["/vol2/1000/qbit"] != "/data/qbit" {
+		t.Fatalf("pathMap 回显不对：%v", v.PathMap)
+	}
+	if v.SessionTTL != "1h0m0s" || v.RotateGrace != "5m0s" || v.TimeoutSeconds != 15 {
+		t.Fatalf("TTL/超时回显不对：%+v", v)
+	}
+	if v.ConfigPath == "" || v.ConfigError != "" {
+		t.Fatalf("configPath/configError 不对：%+v", v)
+	}
+}
+
+// POST /api/config：写进同一个文件、立即生效；listen 变更提示重启；重启后值来自文件。
+func TestConfigSaveWritesFileAndApplies(t *testing.T) {
+	cfgPath := testEnv(t, "tok-2")
+	mux := newMux()
+	body := strings.NewReader(`{
+		"qbitUrl": "http://127.0.0.1:1",
+		"qbitUser": "bob",
+		"qbitPass": "pw2",
+		"listen": "0.0.0.0:18099",
+		"pathMap": {"/vol2/1000/qbit": "/data/qbit"},
+		"sessionTTL": "2h",
+		"rotateGrace": "1m",
+		"timeoutSeconds": 12
+	}`)
+	req := httptest.NewRequest(http.MethodPost, "/api/config", body)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Token", "tok-2")
+	w := doReq(mux, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("保存应 200，得到 %d：%s", w.Code, w.Body.String())
+	}
+	var resp struct {
+		Saved           bool   `json:"saved"`
+		RestartRequired bool   `json:"restartRequired"`
+		Listen          string `json:"listen"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if !resp.Saved {
+		t.Fatalf("应返回 saved=true：%s", w.Body.String())
+	}
+	if !resp.RestartRequired || resp.Listen != "0.0.0.0:18099" {
+		t.Fatalf("listen 变更应提示重启，得到 %+v", resp)
+	}
+
+	// 1) 文件内容确实更新（qbit + listen + pathMap + TTL 全在里面）
+	doc, unknown, err := readConfigDoc(cfgPath)
+	if err != nil {
+		t.Fatalf("配置文件应已写入：%v", err)
+	}
+	if len(unknown) != 0 {
+		t.Fatalf("界面写出的文件不该有未知字段：%v", unknown)
+	}
+	if doc.QbitUser != "bob" || doc.QbitPass != "pw2" || doc.Listen != "0.0.0.0:18099" {
+		t.Fatalf("文件内容不对：%+v", doc)
+	}
+	if doc.PathMap["/vol2/1000/qbit"] != "/data/qbit" || doc.SessionTTL != "2h" || doc.TimeoutSeconds != 12 {
+		t.Fatalf("pathMap/TTL/超时没写进文件：%+v", doc)
+	}
+	fi, err := os.Stat(cfgPath)
+	if err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("配置文件权限应为 0600，err=%v", err)
+	}
+
+	// 2) 立即生效（不用重启就能用的字段）
+	live := liveNow()
+	if live.user != "bob" || live.pass != "pw2" || live.sessionTTL != 2*time.Hour {
+		t.Fatalf("保存后应立刻生效，得到 %+v", live)
+	}
+	if live.timeout != 12*time.Second || live.pathMap["/vol2/1000/qbit"] != "/data/qbit" {
+		t.Fatalf("pathMap/timeout 应立刻生效，得到 %+v", live)
+	}
+
+	// 3) 「重启」= 重新加载配置文件：所有值都必须来自文件
+	loadConfig(cfgPath)
+	if cfg.user != "bob" || cfg.pass != "pw2" || cfg.addr != "0.0.0.0:18099" {
+		t.Fatalf("重启后应完全从文件读回，得到 %+v", cfg)
+	}
+	if cfg.sessionTTL != 2*time.Hour || cfg.timeout != 12*time.Second {
+		t.Fatalf("重启后 TTL/超时应来自文件，得到 %s/%s", cfg.sessionTTL, cfg.timeout)
+	}
+	if cfg.configError != "" {
+		t.Fatalf("合法配置不该有 configError，得到 %q", cfg.configError)
+	}
+}
+
+// POST /api/config：界面写了非法值要当场 400，绝不能悄悄退回默认值。
+func TestConfigSaveRejectsBadValues(t *testing.T) {
+	cases := []struct{ name, body, want string }{
+		{"坏 listen", `{"qbitUrl":"http://127.0.0.1:1","listen":"0.0.0.0"}`, "host:port"},
+		{"空 listen", `{"qbitUrl":"http://127.0.0.1:1","listen":"  "}`, "listen 不能为空"},
+		{"坏 sessionTTL", `{"qbitUrl":"http://127.0.0.1:1","sessionTTL":"7days"}`, "sessionTTL"},
+		{"坏 rotateGrace", `{"qbitUrl":"http://127.0.0.1:1","rotateGrace":"-3m"}`, "rotateGrace"},
+		{"越界 timeout", `{"qbitUrl":"http://127.0.0.1:1","timeoutSeconds":99999}`, "timeoutSeconds"},
+	}
+	for _, c := range cases {
+		cfgPath := testEnv(t, "tok-3")
+		req := httptest.NewRequest(http.MethodPost, "/api/config", strings.NewReader(c.body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Token", "tok-3")
+		w := doReq(newMux(), req)
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("%s：应 400，得到 %d：%s", c.name, w.Code, w.Body.String())
+		}
+		if !strings.Contains(w.Body.String(), c.want) {
+			t.Fatalf("%s：错误文案应提到 %q，得到 %s", c.name, c.want, w.Body.String())
+		}
+		if _, err := os.Stat(cfgPath); !os.IsNotExist(err) {
+			t.Fatalf("%s：校验失败不得写文件，err=%v", c.name, err)
+		}
+	}
+}
+
+// /api/session 要报告 configError（配置文件有毛病时界面能看见），且不再有 env 文案。
+func TestSessionAPIConfigError(t *testing.T) {
+	testEnv(t, "tok-4")
+	cfg.configError = "配置文件不是合法 JSON：unexpected end of JSON input"
+
+	req := httptest.NewRequest(http.MethodGet, "/api/session", nil)
+	req.Header.Set("X-Token", "tok-4")
+	w := doReq(newMux(), req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("应 200，得到 %d", w.Code)
+	}
+	var sr struct {
+		ConfigError string `json:"configError"`
+		ConfigPath  string `json:"configPath"`
+		TokenSource string `json:"tokenSource"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &sr); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(sr.ConfigError, "不是合法 JSON") {
+		t.Fatalf("configError 应透出，得到 %+v", sr)
+	}
+	if sr.ConfigPath == "" {
+		t.Fatal("configPath 应回显当前配置文件路径")
+	}
+	if sr.TokenSource != "file" {
+		t.Fatalf("令牌来源应为 file，得到 %q", sr.TokenSource)
 	}
 }
