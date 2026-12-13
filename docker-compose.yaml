@@ -5,7 +5,7 @@
 
 services:
   qbitfm:
-    image: qbitfm:0.7.4
+    image: qbitfm:0.7.5
     container_name: qbitfm
     restart: unless-stopped
 
