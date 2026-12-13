@@ -1,5 +1,8 @@
 # qbitfm · qBittorrent file-consistency auditor
 
+<p align="center"><img src="docs/brand/logo-lockup.png" alt="qbitFM" width="520"></p>
+
+
 > Find torrents whose files are already gone from disk but which still sit in qBittorrent as "100% seeding" zombies — and clean them up before they quietly re-download tens of gigabytes.
 
 > **Not affiliated with the qBittorrent project.** qBittorrent is a trademark of its respective owners; this tool merely talks to its WebUI API.
