@@ -1,0 +1,14 @@
+{
+  "name": {
+    "zh_CN": "qbitFM",
+    "en_US": "qbitFM"
+  },
+  "desc": {
+    "zh_CN": "qBittorrent 种子体检：找出整包缺失、不下载、未完成的种子",
+    "en_US": "qBittorrent torrent health check: find zombie, disabled and incomplete torrents"
+  },
+  "icon": "ICON_256.PNG",
+  "appname": "qbitfm",
+  "url": "http://127.0.0.1:18099/",
+  "open_in_new_tab": true
+}

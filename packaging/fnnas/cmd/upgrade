@@ -1,0 +1,38 @@
+#!/bin/sh
+# qbitfm · 升级
+#
+# 飞牛升级会整体替换 /var/apps/qbitfm，本脚本在替换之后执行：
+# 只需要确认 etc/ 与 var/ 仍然指向 @appconf / @appdata（配置与令牌跟着走），然后重启。
+# 任何情况下都不覆盖已有配置与令牌。
+set -u
+_DIR=$(cd -- "$(dirname -- "$0")" && pwd)
+. "$_DIR/common.sh" "$_DIR/upgrade"
+
+ensure_persistent_dirs
+mkdir -p "$LOG_DIR" 2>/dev/null || true
+
+echo "升级后检查（数据是否还在）："
+if [ -f "$CONFIG_FILE" ]; then
+	echo "  [ok] 连接配置仍在：$CONFIG_FILE"
+else
+	echo "  [warn] 连接配置不存在：$CONFIG_FILE（本次会种一份默认配置）" >&2
+	umask 077
+	cat >"$CONFIG_FILE" <<'JSON'
+{
+  "qbitUrl": "http://127.0.0.1:10001",
+  "qbitUser": "",
+  "qbitPass": ""
+}
+JSON
+	chmod 600 "$CONFIG_FILE" 2>/dev/null || true
+fi
+
+if [ -f "$TOKEN_FILE" ]; then
+	echo "  [ok] 令牌文件仍在：$TOKEN_FILE（书签不会失效）"
+else
+	echo "  [info] 尚无令牌文件，下次启动自动生成"
+fi
+
+# 重启（stop 幂等；start 会等 /healthz 起来）
+"$_DIR/stop" || true
+exec "$_DIR/start"
