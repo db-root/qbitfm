@@ -197,7 +197,7 @@ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:10001/api/v2/app/versi
 ```yaml
 services:
   qbitfm:
-    image: qbitfm:latest
+    image: bin12121/qbitfm:latest   # Docker Hub，amd64/arm64 多架构
     container_name: qbitfm
     restart: unless-stopped
     network_mode: host          # 直接访问宿主机上的 qBittorrent WebUI
@@ -208,6 +208,9 @@ services:
 
 ```bash
 docker compose up -d
+# 或不用 compose：docker run -d --name qbitfm --network host \
+#   -v /vol2/1000/qbit:/vol2/1000/qbit:ro -v ./config:/config --read-only \
+#   --security-opt no-new-privileges:true bin12121/qbitfm:latest
 # 首次启动会自动生成 ./config/qbitfm.json（0600）与 ./config/token（0600）
 # 把 qbitUrl / qbitUser / qbitPass 填进 ./config/qbitfm.json，然后重启容器
 docker compose restart qbitfm
