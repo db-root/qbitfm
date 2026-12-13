@@ -171,9 +171,12 @@
   .t.bad{border-color:var(--toast-bad-bd);background:var(--toast-bad-bg)}
   .dim{color:var(--dim)}
   input[type=checkbox]{accent-color:var(--accent)}
-  .modal-bg{position:fixed;inset:0;background:var(--overlay);display:flex;align-items:center;justify-content:center;z-index:20;padding:20px}
+  .modal-bg{position:fixed;inset:0;background:var(--overlay);display:flex;align-items:center;justify-content:center;z-index:20;padding:20px;overflow:hidden}
+  @media (max-height:560px){.modal-bg{padding:8px}.modal{max-height:calc(100dvh - 16px)}}
   .modal-bg[hidden]{display:none}
-  .modal{background:var(--card);border:1px solid var(--modal-bd);border-radius:12px;padding:18px 20px;max-width:520px;width:100%;box-shadow:var(--shadow)}
+  .modal{background:var(--card);border:1px solid var(--modal-bd);border-radius:12px;padding:18px 20px;max-width:520px;width:100%;box-shadow:var(--shadow);
+    /* 内容多时不再顶出屏幕：整块限高 + 内部滚动，底部按钮吸底常驻 */
+    max-height:calc(100vh - 40px);max-height:calc(100dvh - 40px);overflow-y:auto;overscroll-behavior:contain}
   .modal h3{margin:0 0 10px;font-size:15px}
   .modal .body{color:var(--dim);font-size:13px;line-height:1.6;word-break:break-word;margin-bottom:14px}
   .modal .body b{color:var(--fg);font-weight:600}
@@ -181,7 +184,7 @@
   .chk small{display:block;color:var(--dim);font-size:12px;margin-top:2px}
   .chk.warn,.chk:has(input:checked){border-color:var(--danger-bd);background:var(--chk-bad-bg)}
   #mChkWrap[hidden]{display:none}
-  .mActions{display:flex;gap:8px;justify-content:flex-end;margin-top:16px}
+  .mActions{display:flex;gap:8px;justify-content:flex-end;margin-top:16px;position:sticky;bottom:-18px;padding:10px 0 2px;background:var(--card);box-shadow:0 -10px 12px -12px rgba(0,0,0,.35)}
   /* ---- 连接设置（B-003）：独立一套样式与 DOM，不复用 #modal，避免与删除/校验确认框互相污染 ---- */
   .cfg{max-width:560px}
   .cfg .field{margin-bottom:12px}
