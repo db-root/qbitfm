@@ -2,7 +2,10 @@ package main
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
 	"embed"
 	"encoding/hex"
 	"encoding/json"
@@ -10,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
@@ -59,9 +63,22 @@ type config struct {
 	// 注意：TOKEN 只能来自环境变量，不进配置文件、也不允许在界面上改，避免把自己锁在门外。
 	configFile string
 	source     string
+	// tokenSource 是访问令牌的来源说明（env / file:<path> / generated:<path> /
+	// generated-temp / none），tokenPath 是令牌文件的绝对路径（env 来源为空）。
+	// 二者由 tokenMu 保护：界面上的令牌轮换会在运行中改写它们。
+	tokenSource string
+	tokenPath   string
+	// sessionTTL 是浏览器会话 Cookie 的有效期（默认 7 天）。
+	// rotateGrace 是旧令牌在轮换后的宽限期（默认 10 分钟），便于其它浏览器/书签过渡。
+	sessionTTL  time.Duration
+	rotateGrace time.Duration
 }
 
 var cfg config
+
+// tokenMu 保护 cfg.token / cfg.tokenSource / cfg.tokenPath：
+// 轮换接口在运行中改写令牌，而每个请求都会并发读取做鉴权。
+var tokenMu sync.RWMutex
 
 type torrent struct {
 	Hash        string  `json:"hash"`
@@ -442,21 +459,362 @@ func buildReport(ctx context.Context) *report {
 	return rep
 }
 
-func authOK(r *http.Request) bool {
-	if cfg.token == "" {
-		return true
-	}
-	if r.URL.Query().Get("token") == cfg.token {
-		return true
-	}
-	if r.Header.Get("X-Token") == cfg.token {
-		return true
-	}
-	if c, err := r.Cookie("token"); err == nil && c.Value == cfg.token {
-		return true
-	}
-	return false
+// ---------------- 鉴权：会话 Cookie + 令牌头（CLI） ----------------
+//
+// 设计目标：浏览器地址栏/历史里永远不出现令牌。
+//   - 登录：POST /api/login 提交令牌，服务端下发 HttpOnly 会话 Cookie（HMAC 签名，
+//     密钥由当前令牌派生——令牌一变，旧会话自然失效）；
+//   - CLI/脚本：继续用 X-Token / Authorization: Bearer；
+//   - ?token= 只在 GET / 上做一次性引导：校验后 302 到干净的 /（地址栏不留痕）；
+//   - #token= 由前端读取后 history.replaceState 抹掉，再 POST /api/login。
+// 令牌比较一律走 crypto/subtle.ConstantTimeCompare，不再用 ==。
+
+const (
+	sessionCookieName = "qbitfm_session"
+	csrfHeader        = "X-Requested-With"
+	csrfHeaderValue   = "qbitfm"
+	// sessionKeyLabel 是会话签名密钥的派生标签，改它等于让所有旧会话失效。
+	sessionKeyLabel    = "qbitfm-session-key-v1"
+	defaultSessionTTL  = 7 * 24 * time.Hour
+	defaultRotateGrace = 10 * time.Minute
+	// 登录失败限速：同一 IP 在窗口内失败 max 次后返回 429。
+	defaultLoginMaxFails = 10
+	defaultLoginWindow   = 15 * time.Minute
+)
+
+// currentToken / currentTokenSource / currentTokenPath 是带锁的读取入口。
+// 显式来源（环境变量/启动参数）不落盘，tokenPath 为空。
+func currentToken() string {
+	tokenMu.RLock()
+	defer tokenMu.RUnlock()
+	return cfg.token
 }
+
+func currentTokenSource() string {
+	tokenMu.RLock()
+	defer tokenMu.RUnlock()
+	return cfg.tokenSource
+}
+
+func currentTokenPath() string {
+	tokenMu.RLock()
+	defer tokenMu.RUnlock()
+	return cfg.tokenPath
+}
+
+// setTokenState 在轮换成功后原子更新内存里的令牌状态（调用方负责落盘）。
+func setTokenState(token, source, path string) {
+	tokenMu.Lock()
+	defer tokenMu.Unlock()
+	cfg.token = token
+	cfg.tokenSource = source
+	cfg.tokenPath = path
+}
+
+// tokenSourceKind 把来源说明归一成四类：env / file / temp / none。
+// 只有 file（令牌文件可写）才允许在界面上轮换。
+func tokenSourceKind(src string) string {
+	switch {
+	case src == "env":
+		return "env"
+	case strings.HasPrefix(src, "file:"), strings.HasPrefix(src, "generated:"):
+		return "file"
+	case src == "generated-temp":
+		return "temp"
+	default:
+		return "none"
+	}
+}
+
+// constantTimeEqual 是令牌比较的唯一入口：长度不同或任一为空都直接判否。
+func constantTimeEqual(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
+}
+
+// ---------------- 旧令牌宽限（轮换后 10 分钟） ----------------
+// 只放内存，进程重启即清空；轮换后其它浏览器/书签还能用旧令牌完成一次引导登录。
+type graceEntry struct {
+	token string
+	until time.Time
+}
+
+var (
+	graceMu   sync.Mutex
+	graceList []graceEntry
+)
+
+func pushGraceToken(tok string, ttl time.Duration) {
+	if tok == "" || ttl <= 0 {
+		return
+	}
+	now := time.Now()
+	graceMu.Lock()
+	defer graceMu.Unlock()
+	keep := graceList[:0]
+	for _, g := range graceList {
+		if g.until.After(now) && g.token != tok {
+			keep = append(keep, g)
+		}
+	}
+	graceList = append(keep, graceEntry{token: tok, until: now.Add(ttl)})
+}
+
+func graceTokenValid(tok string) bool {
+	if tok == "" {
+		return false
+	}
+	now := time.Now()
+	graceMu.Lock()
+	defer graceMu.Unlock()
+	ok := false
+	keep := graceList[:0]
+	for _, g := range graceList {
+		if !g.until.After(now) {
+			continue
+		}
+		keep = append(keep, g)
+		if constantTimeEqual(g.token, tok) {
+			ok = true
+		}
+	}
+	graceList = keep
+	return ok
+}
+
+func clearGraceTokens() {
+	graceMu.Lock()
+	graceList = nil
+	graceMu.Unlock()
+}
+
+// checkToken 判断一个令牌值是否有效：当前令牌优先，其次是宽限期内的旧令牌。
+func checkToken(tok string) bool {
+	cur := currentToken()
+	if cur == "" {
+		return true // 令牌生成失败时的兜底（保持旧行为：不鉴权）
+	}
+	if constantTimeEqual(tok, cur) {
+		return true
+	}
+	return graceTokenValid(tok)
+}
+
+// ---------------- 会话 Cookie（HMAC-SHA256 签名，不落盘） ----------------
+
+// sessionKey 由当前令牌派生：令牌变化 = 签名密钥变化 = 旧会话立即失效。
+func sessionKey() []byte {
+	mac := hmac.New(sha256.New, []byte(sessionKeyLabel))
+	mac.Write([]byte(currentToken()))
+	return mac.Sum(nil)
+}
+
+func sessionMAC(expStr string) string {
+	mac := hmac.New(sha256.New, sessionKey())
+	mac.Write([]byte(expStr))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+// signSession 生成 "<过期时间戳>.<HMAC>" 形式的 Cookie 值。
+func signSession(exp int64) string {
+	e := strconv.FormatInt(exp, 10)
+	return e + "." + sessionMAC(e)
+}
+
+// validSession 校验签名与过期时间；签名比较是常数时间。
+func validSession(v string) bool {
+	i := strings.IndexByte(v, '.')
+	if i <= 0 || i == len(v)-1 {
+		return false
+	}
+	expStr, sig := v[:i], v[i+1:]
+	if subtle.ConstantTimeCompare([]byte(sig), []byte(sessionMAC(expStr))) != 1 {
+		return false
+	}
+	exp, err := strconv.ParseInt(expStr, 10, 64)
+	if err != nil {
+		return false
+	}
+	return time.Now().Unix() < exp
+}
+
+func sessionTTLOf() time.Duration {
+	if cfg.sessionTTL > 0 {
+		return cfg.sessionTTL
+	}
+	return defaultSessionTTL
+}
+
+func rotateGraceOf() time.Duration {
+	if cfg.rotateGrace > 0 {
+		return cfg.rotateGrace
+	}
+	return defaultRotateGrace
+}
+
+// requestIsHTTPS：直连 TLS，或反向代理声明了 X-Forwarded-Proto: https。
+// 纯内网 HTTP 不加 Secure，否则浏览器不会回传 Cookie、登录直接失效。
+func requestIsHTTPS(r *http.Request) bool {
+	if r.TLS != nil {
+		return true
+	}
+	xf := r.Header.Get("X-Forwarded-Proto")
+	if i := strings.IndexByte(xf, ','); i >= 0 {
+		xf = xf[:i]
+	}
+	return strings.EqualFold(strings.TrimSpace(xf), "https")
+}
+
+func setSessionCookie(w http.ResponseWriter, r *http.Request) {
+	ttl := sessionTTLOf()
+	http.SetCookie(w, &http.Cookie{
+		Name:     sessionCookieName,
+		Value:    signSession(time.Now().Add(ttl).Unix()),
+		Path:     "/",
+		MaxAge:   int(ttl.Seconds()),
+		HttpOnly: true,
+		SameSite: http.SameSiteStrictMode,
+		Secure:   requestIsHTTPS(r),
+	})
+}
+
+func clearSessionCookie(w http.ResponseWriter) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     sessionCookieName,
+		Value:    "",
+		Path:     "/",
+		MaxAge:   -1,
+		HttpOnly: true,
+		SameSite: http.SameSiteStrictMode,
+	})
+}
+
+// ---------------- 请求鉴权 ----------------
+
+type authResult struct {
+	ok bool
+	// viaCookie 表示本次是靠会话 Cookie 通过鉴权的——写操作必须再带 CSRF 头。
+	viaCookie bool
+}
+
+func bearerToken(r *http.Request) string {
+	h := r.Header.Get("Authorization")
+	if len(h) < 7 || !strings.EqualFold(h[:7], "bearer ") {
+		return ""
+	}
+	return strings.TrimSpace(h[7:])
+}
+
+// authInfo 只认两个非浏览器入口（X-Token / Bearer）和会话 Cookie。
+// 刻意不再接受 ?token= 与旧的明文 token Cookie：前者会留在地址栏/历史/反代日志里。
+func authInfo(r *http.Request) authResult {
+	if currentToken() == "" {
+		return authResult{ok: true}
+	}
+	if t := r.Header.Get("X-Token"); t != "" && checkToken(t) {
+		return authResult{ok: true}
+	}
+	if t := bearerToken(r); t != "" && checkToken(t) {
+		return authResult{ok: true}
+	}
+	if c, err := r.Cookie(sessionCookieName); err == nil && validSession(c.Value) {
+		return authResult{ok: true, viaCookie: true}
+	}
+	return authResult{}
+}
+
+func authOK(r *http.Request) bool { return authInfo(r).ok }
+
+// requireAuth 是接口的统一入口。write=true 时，会话 Cookie 鉴权的请求还必须带
+// 自定义头 X-Requested-With: qbitfm（跨站表单无法伪造自定义头；SameSite=Strict 是第二道防线）。
+// X-Token / Bearer 的 CLI 请求不需要这个头。
+func requireAuth(w http.ResponseWriter, r *http.Request, write bool) bool {
+	ar := authInfo(r)
+	if !ar.ok {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "token 无效"})
+		return false
+	}
+	if write && ar.viaCookie && r.Header.Get(csrfHeader) != csrfHeaderValue {
+		writeJSON(w, http.StatusForbidden, map[string]any{
+			"error": "缺少 CSRF 防护头 X-Requested-With: qbitfm（浏览器操作请刷新页面后重试；脚本/CLI 请改用 X-Token 头）",
+			"code":  "csrf",
+		})
+		return false
+	}
+	return true
+}
+
+// clientIP 只取 TCP 对端地址，不信任 X-Forwarded-For（可伪造）。
+// 反代后所有请求会共享同一个 IP，限速粒度变粗——这是有意的安全默认值。
+func clientIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
+}
+
+// ---------------- 登录失败限速（内存，进程重启清零） ----------------
+
+type failLimiter struct {
+	mu     sync.Mutex
+	max    int
+	window time.Duration
+	hits   map[string][]time.Time
+}
+
+func newFailLimiter(max int, window time.Duration) *failLimiter {
+	return &failLimiter{max: max, window: window, hits: map[string][]time.Time{}}
+}
+
+// recent 返回窗口内的失败时间点，并顺手清理过期记录。
+func (l *failLimiter) recent(key string, now time.Time) []time.Time {
+	list := l.hits[key]
+	keep := list[:0]
+	for _, ts := range list {
+		if now.Sub(ts) < l.window {
+			keep = append(keep, ts)
+		}
+	}
+	if len(keep) == 0 {
+		delete(l.hits, key)
+		return nil
+	}
+	l.hits[key] = keep
+	return keep
+}
+
+func (l *failLimiter) allow(key string) bool {
+	if l == nil || l.max <= 0 {
+		return true
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return len(l.recent(key, time.Now())) < l.max
+}
+
+func (l *failLimiter) fail(key string) {
+	if l == nil || l.max <= 0 {
+		return
+	}
+	now := time.Now()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.hits[key] = append(l.recent(key, now), now)
+}
+
+func (l *failLimiter) reset(key string) {
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	delete(l.hits, key)
+	l.mu.Unlock()
+}
+
+var loginFailures = newFailLimiter(defaultLoginMaxFails, defaultLoginWindow)
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -581,6 +939,21 @@ func env(key, def string) string {
 		return v
 	}
 	return def
+}
+
+// envDuration 读取时长类环境变量（如 SESSION_TTL=2m、TOKEN_ROTATE_GRACE=15s）。
+// 解析失败时打印警告并退回默认值，绝不让一个笔误把服务卡在启动阶段。
+func envDuration(key string, def time.Duration) time.Duration {
+	v := strings.TrimSpace(os.Getenv(key))
+	if v == "" {
+		return def
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d <= 0 {
+		log.Printf("警告：%s=%q 不是合法时长（例如 168h / 10m / 30s），改用默认 %s", key, v, def)
+		return def
+	}
+	return d
 }
 
 // ---------------- 连接信息：配置文件 / 界面查看与修改（B-003） ----------------
@@ -754,6 +1127,136 @@ func writeFile0600(path string, b []byte) error {
 		return err
 	}
 	return nil
+}
+
+// ---------------- 令牌轮换（P2：仅文件来源可改，env 来源只读） ----------------
+
+// weakTokens 是明显不该拿来当访问令牌的常见弱值（大小写不敏感）。
+var weakTokens = map[string]bool{
+	"password": true, "passw0rd": true, "123456": true, "12345678": true,
+	"123456789": true, "qwerty": true, "admin": true, "admin888": true,
+	"changeme": true, "secret": true, "letmein": true, "token": true,
+	"qbitfm": true, "qbitfm123": true, "abcdefghijklmnop": true,
+}
+
+// validateNewToken 校验用户手填的新令牌；空字符串表示「自动生成」，由调用方处理。
+func validateNewToken(tok, current string) error {
+	if tok == "" {
+		return nil
+	}
+	if len(tok) < 16 || len(tok) > 128 {
+		return fmt.Errorf("新令牌长度需在 16–128 个字符之间（当前 %d 个）", len(tok))
+	}
+	if tok != strings.TrimSpace(tok) {
+		return fmt.Errorf("新令牌不能以空白字符开头或结尾")
+	}
+	for _, r := range tok {
+		if r < 0x21 || r > 0x7e {
+			return fmt.Errorf("新令牌只能包含可见 ASCII 字符（不能有空格、中文或控制字符）")
+		}
+	}
+	if tok == current {
+		return fmt.Errorf("新令牌不能与当前令牌相同")
+	}
+	digits := true
+	for _, r := range tok {
+		if r < '0' || r > '9' {
+			digits = false
+			break
+		}
+	}
+	if digits {
+		return fmt.Errorf("新令牌不能是纯数字")
+	}
+	lower := strings.ToLower(tok)
+	// 去掉数字后再看「字母部分」：password1234567890 这类也算弱令牌。
+	letters := strings.Map(func(r rune) rune {
+		if r >= '0' && r <= '9' {
+			return -1
+		}
+		return r
+	}, lower)
+	if weakTokens[lower] || weakTokens[letters] {
+		return fmt.Errorf("新令牌过于常见（弱令牌），请换一个随机值")
+	}
+	return nil
+}
+
+// writeTokenFile 把令牌原子写入令牌文件（0600），失败时保留原文件不动。
+func writeTokenFile(configFile, tok string) (string, error) {
+	path := tokenFilePath(configFile)
+	if dir := filepath.Dir(path); dir != "" {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return path, err
+		}
+	}
+	if err := writeFile0600(path, []byte(tok+"\n")); err != nil {
+		return path, err
+	}
+	return path, nil
+}
+
+// rotateTokenCLI 实现 -rotate-token：本机生成新令牌并写盘，用于丢令牌/救急。
+func rotateTokenCLI(explicit, configFile string) int {
+	if strings.TrimSpace(explicit) != "" {
+		fmt.Fprintln(os.Stderr, "错误：当前令牌由 TOKEN 环境变量 / -token 提供，无法用 -rotate-token 修改。")
+		fmt.Fprintln(os.Stderr, "请修改环境变量后重启服务；或取消 TOKEN，让程序改用令牌文件。")
+		return 1
+	}
+	tok, err := newToken()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "错误：无法生成新令牌（%v）\n", err)
+		return 1
+	}
+	path, err := writeTokenFile(configFile, tok)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "错误：无法写入令牌文件 %s（%v）\n", path, err)
+		return 1
+	}
+	fmt.Printf("新的访问令牌（已写入 %s，权限 0600）：\n%s\n", path, tok)
+	fmt.Printf("提示：正在运行的 qbitfm 仍持有旧令牌，重启服务后新令牌才生效；\n")
+	fmt.Printf("      重启后可打开 http://<地址>/?token=%s 完成一次引导登录。\n", tok)
+	return 0
+}
+
+// printTokenCLI 实现 -print-token：打印令牌来源，仅文件来源才打印令牌值。
+func printTokenCLI(explicit, configFile string) int {
+	if strings.TrimSpace(explicit) != "" {
+		fmt.Println("令牌来源：TOKEN 环境变量 / -token（值不打印）")
+		return 0
+	}
+	path := tokenFilePath(configFile)
+	b, err := os.ReadFile(path)
+	if err != nil {
+		fmt.Printf("令牌来源：未生成（读取 %s 失败：%v）\n", path, err)
+		return 1
+	}
+	tok := strings.TrimSpace(string(b))
+	if tok == "" {
+		fmt.Printf("令牌来源：文件 %s（内容为空）\n", path)
+		return 1
+	}
+	perm := ""
+	if fi, err := os.Stat(path); err == nil {
+		perm = fmt.Sprintf("，权限 %o", fi.Mode().Perm())
+	}
+	fmt.Printf("令牌来源：文件 %s%s\n令牌：%s\n", path, perm, tok)
+	return 0
+}
+
+// tokenSourceHuman 给启动日志/接口用的一句话来源说明（绝不包含令牌值）。
+func tokenSourceHuman() string {
+	kind := tokenSourceKind(currentTokenSource())
+	switch kind {
+	case "env":
+		return "环境变量 TOKEN / -token（界面只读）"
+	case "file":
+		return "令牌文件 " + currentTokenPath()
+	case "temp":
+		return "自动生成但未能落盘（重启后会变）"
+	default:
+		return "未启用（令牌生成失败）"
+	}
 }
 
 // configWritable 判断配置目录能不能写（read_only 容器里不挂 /config 就是不能写）。
@@ -1077,97 +1580,292 @@ func applyConnFile(path string) {
 	cfg.source = "file"
 }
 
-func main() {
-	var addr, qbitURL, token, pathMap, qbitUser, qbitPass, configFile string
-	flag.StringVar(&addr, "addr", env("LISTEN_ADDR", "127.0.0.1:18080"), "监听地址")
-	flag.StringVar(&qbitURL, "qbit", env("QBIT_URL", "http://127.0.0.1:10001"), "qBittorrent WebUI 地址")
-	flag.StringVar(&token, "token", env("TOKEN", ""), "访问令牌（留空=自动生成并持久化到配置目录，打印在日志里）")
-	flag.StringVar(&pathMap, "pathmap", env("PATH_MAP", ""), "路径映射，逗号分隔 from=to，例如 /vol2/1000/qbit=/data/qbit")
-	flag.StringVar(&qbitUser, "qbit-user", env("QBIT_USER", ""), "qBittorrent WebUI 用户名（留空=按 IP 白名单免登录）")
-	flag.StringVar(&qbitPass, "qbit-pass", env("QBIT_PASS", ""), "qBittorrent WebUI 密码（配合 -qbit-user 使用）")
-	flag.StringVar(&configFile, "config", env("CONFIG_FILE", defaultConfigFile()), "连接信息配置文件路径；文件存在时优先于 qbit 相关环境变量")
-	showVersion := flag.Bool("version", false, "打印版本信息后退出")
-	flag.Parse()
-
-	if *showVersion {
-		printVersion()
-		return
-	}
-
-	cfg = config{addr: addr, qbit: qbitURL, token: token, pathMap: map[string]string{}, timeout: 30 * time.Second,
-		user: strings.TrimSpace(qbitUser), pass: qbitPass}
-	for _, pair := range strings.Split(pathMap, ",") {
-		if pair == "" {
-			continue
-		}
-		kv := strings.SplitN(pair, "=", 2)
-		if len(kv) == 2 {
-			cfg.pathMap[kv[0]] = kv[1]
-		}
-	}
-	// 配置文件存在则以文件为准（覆盖 QBIT_URL / QBIT_USER / QBIT_PASS）；TOKEN 只认环境变量。
-	applyConnFile(configFile)
-
-	// TOKEN 留空时自动生成并尽量持久化：上架后默认必须是「有鉴权」状态，
-	// 不能靠用户自己去读文档补一个 TOKEN。
-	var tokenSource string
-	cfg.token, tokenSource = resolveToken(token, configFile)
-
-	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/" {
-			http.NotFound(w, r)
+// authOnly 包装只读接口：只校验身份，不要求 CSRF 头。
+func authOnly(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireAuth(w, r, false) {
 			return
 		}
-		b, _ := uiFS.ReadFile("ui.html")
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = w.Write(b)
-	})
+		h(w, r)
+	}
+}
 
-	http.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
+// authWrite 包装写接口：会话 Cookie 鉴权的请求必须带 X-Requested-With: qbitfm。
+func authWrite(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireAuth(w, r, true) {
+			return
+		}
+		h(w, r)
+	}
+}
+
+// handleRoot 提供静态页面，并处理 ?token= 一次性引导：
+// 校验通过就下发会话 Cookie，然后 302 到干净的 /（地址栏/历史里不留令牌）。
+// 令牌无效也照样 302，只是不下发 Cookie——绝不把令牌值回显到 URL 或页面里。
+func handleRoot(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path != "/" {
+		http.NotFound(w, r)
+		return
+	}
+	if _, ok := r.URL.Query()["token"]; ok {
+		if tok := r.URL.Query().Get("token"); tok != "" && checkToken(tok) {
+			setSessionCookie(w, r)
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Location", "/")
+		w.WriteHeader(http.StatusFound)
+		return
+	}
+	b, _ := uiFS.ReadFile("ui.html")
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_, _ = w.Write(b)
+}
+
+// decodeLoginToken 支持两种提交方式：JSON（前端）与 form（curl/脚本）。
+func decodeLoginToken(r *http.Request) string {
+	if strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
+		var body struct {
+			Token string `json:"token"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&body); err != nil {
+			return ""
+		}
+		return strings.TrimSpace(body.Token)
+	}
+	_ = r.ParseForm()
+	return strings.TrimSpace(r.FormValue("token"))
+}
+
+// handleLoginAPI 校验令牌并下发会话 Cookie。失败计入限速（同一 IP 15 分钟 10 次）。
+func handleLoginAPI(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "POST only"})
+		return
+	}
+	ip := clientIP(r)
+	if !loginFailures.allow(ip) {
+		writeJSON(w, http.StatusTooManyRequests, map[string]any{
+			"error": "登录失败次数过多，请 15 分钟后再试",
+			"code":  "rate_limited",
+		})
+		return
+	}
+	cur := currentToken()
+	if cur == "" { // 令牌生成失败的兜底：本来就不鉴权
+		writeJSON(w, 200, map[string]any{"ok": true, "authed": true, "tokenSource": "none"})
+		return
+	}
+	if !checkToken(decodeLoginToken(r)) {
+		loginFailures.fail(ip)
+		writeJSON(w, http.StatusForbidden, map[string]any{"error": "令牌无效", "code": "bad_token"})
+		return
+	}
+	loginFailures.reset(ip)
+	setSessionCookie(w, r)
+	writeJSON(w, 200, map[string]any{
+		"ok":             true,
+		"authed":         true,
+		"tokenSource":    tokenSourceKind(currentTokenSource()),
+		"sessionSeconds": int(sessionTTLOf().Seconds()),
+	})
+}
+
+// handleLogoutAPI 只清自己的 Cookie，不需要 CSRF 头（跨站登出危害仅是让用户重登）。
+func handleLogoutAPI(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "POST only"})
+		return
+	}
+	clearSessionCookie(w)
+	writeJSON(w, 200, map[string]any{"ok": true, "authed": false})
+}
+
+// handleSessionAPI 给前端判断「是否已登录 / 能不能轮换令牌」，绝不返回令牌值。
+func handleSessionAPI(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "GET only"})
+		return
+	}
+	ar := authInfo(r)
+	kind := tokenSourceKind(currentTokenSource())
+	via := "none"
+	switch {
+	case ar.viaCookie:
+		via = "cookie"
+	case ar.ok:
+		via = "token"
+	}
+	reason := ""
+	switch kind {
+	case "env":
+		reason = "令牌由 TOKEN 环境变量提供，界面不可修改"
+	case "temp":
+		reason = "令牌未能落盘（配置目录不可写），无法在界面轮换"
+	case "none":
+		reason = "当前未启用鉴权（令牌生成失败）"
+	}
+	writeJSON(w, 200, map[string]any{
+		"authed":              ar.ok,
+		"via":                 via,
+		"tokenEnabled":        currentToken() != "",
+		"tokenSource":         kind,
+		"tokenSourceDesc":     tokenSourceHuman(),
+		"tokenPath":           currentTokenPath(),
+		"canRotate":           kind == "file",
+		"rotateBlockedReason": reason,
+		"rotateGraceSeconds":  int(rotateGraceOf().Seconds()),
+		"sessionSeconds":      int(sessionTTLOf().Seconds()),
+		"version":             version,
+		"commit":              commit,
+	})
+}
+
+// decodeRotateBody 读取轮换请求：JSON 优先，其次 form。
+func decodeRotateBody(r *http.Request) (cur, next string) {
+	if strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
+		var body struct {
+			CurrentToken string `json:"currentToken"`
+			NewToken     string `json:"newToken"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&body); err != nil {
+			return "", ""
+		}
+		return strings.TrimSpace(body.CurrentToken), strings.TrimSpace(body.NewToken)
+	}
+	_ = r.ParseForm()
+	return strings.TrimSpace(r.FormValue("currentToken")), strings.TrimSpace(r.FormValue("newToken"))
+}
+
+// handleTokenRotateAPI 轮换访问令牌（P2）：
+//  1. 必须 re-auth（当前令牌二次确认）；2. 新令牌可留空自动生成；
+//  3. 原子写 0600 到令牌文件；4. 旧令牌保留宽限期；5. 当前浏览器立即换发新会话；
+//  6. 新令牌只在本次响应里返回一次；7. 任何失败如实返回错误、不改内存状态。
+//
+// 注意：这里永不提供「关闭鉴权」——没有 disable 分支。
+func handleTokenRotateAPI(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "POST only"})
+		return
+	}
+	kind := tokenSourceKind(currentTokenSource())
+	if kind != "file" {
+		msg := "令牌来源不可写，界面无法轮换"
+		switch kind {
+		case "env":
+			msg = "令牌由 TOKEN 环境变量提供，界面不可修改"
+		case "temp":
+			msg = "令牌未能落盘（配置目录不可写），无法在界面轮换"
+		case "none":
+			msg = "当前未启用鉴权，没有令牌可轮换"
+		}
+		writeJSON(w, http.StatusForbidden, map[string]any{"error": msg, "code": "token_readonly"})
+		return
+	}
+	ip := clientIP(r)
+	if !loginFailures.allow(ip) {
+		writeJSON(w, http.StatusTooManyRequests, map[string]any{
+			"error": "尝试次数过多，请 15 分钟后再试",
+			"code":  "rate_limited",
+		})
+		return
+	}
+	curTok, nextTok := decodeRotateBody(r)
+	oldTok := currentToken()
+	if !constantTimeEqual(curTok, oldTok) {
+		loginFailures.fail(ip)
+		writeJSON(w, http.StatusForbidden, map[string]any{"error": "当前令牌不正确", "code": "reauth_failed"})
+		return
+	}
+	if err := validateNewToken(nextTok, oldTok); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error(), "code": "weak_token"})
+		return
+	}
+	if nextTok == "" {
+		t, err := newToken()
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "无法生成新令牌：" + err.Error()})
+			return
+		}
+		nextTok = t
+	}
+	path, err := writeTokenFile(cfg.configFile, nextTok)
+	if err != nil {
+		// 磁盘只读/权限不足：如实报错，内存里继续用旧令牌（不能让用户以为换成功了）
+		writeJSON(w, http.StatusInternalServerError, map[string]any{
+			"error": fmt.Sprintf("无法写入令牌文件 %s：%v（令牌未变更）", path, err),
+			"code":  "write_failed",
+		})
+		return
+	}
+	setTokenState(nextTok, "file:"+path, path)
+	pushGraceToken(oldTok, rotateGraceOf())
+	loginFailures.reset(ip)
+	// 关键：立即给当前浏览器换发新会话 Cookie，不能把自己踢出去
+	setSessionCookie(w, r)
+	log.Printf("访问令牌已通过界面轮换（%s）；旧令牌保留 %s 宽限", path, rotateGraceOf())
+	writeJSON(w, 200, map[string]any{
+		"ok":             true,
+		"token":          nextTok, // 只返回这一次，前端展示后不再可取回
+		"tokenShownOnce": true,
+		"tokenSource":    "file",
+		"tokenPath":      path,
+		"graceSeconds":   int(rotateGraceOf().Seconds()),
+	})
+}
+
+// newMux 注册全部路由。抽成函数（而不是直接在 main 里 http.HandleFunc），
+// 让集成测试能用 httptest 跑同一套路由：登录、Cookie、CSRF、轮换、限速。
+func newMux() *http.ServeMux {
+	mux := http.NewServeMux()
+
+	// 首页不鉴权（页面自己弹登录框）；?token= 在这里被一次性消费并 302 清洗。
+	mux.HandleFunc("/", handleRoot)
+
+	// 健康检查必须无鉴权（容器 HEALTHCHECK / 反代探活）。
+	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		_, _ = w.Write([]byte("ok"))
 	})
 
-	http.HandleFunc("/api/audit", func(w http.ResponseWriter, r *http.Request) {
-		if !authOK(r) {
-			writeJSON(w, 403, map[string]string{"error": "token 无效"})
-			return
-		}
-		handleAudit(w, r)
-	})
+	// 登录 / 登出 / 会话状态：本身不需要预先鉴权。
+	mux.HandleFunc("/api/login", handleLoginAPI)
+	mux.HandleFunc("/api/logout", handleLogoutAPI)
+	mux.HandleFunc("/api/session", handleSessionAPI)
+	mux.HandleFunc("/api/token/rotate", authWrite(handleTokenRotateAPI))
 
-	// 连接信息：查看（GET）/ 保存并立即生效（POST）
-	http.HandleFunc("/api/config", func(w http.ResponseWriter, r *http.Request) {
-		if !authOK(r) {
-			writeJSON(w, 403, map[string]string{"error": "token 无效"})
-			return
-		}
+	mux.HandleFunc("/api/audit", authOnly(handleAudit))
+
+	// 连接信息：查看（GET）/ 保存并立即生效（POST，写操作要 CSRF 头）
+	mux.HandleFunc("/api/config", func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
 		case http.MethodGet, http.MethodHead:
+			if !requireAuth(w, r, false) {
+				return
+			}
 			handleConfigGet(w, r)
 		case http.MethodPost:
+			if !requireAuth(w, r, true) {
+				return
+			}
 			handleConfigSave(w, r)
 		default:
+			if !requireAuth(w, r, false) {
+				return
+			}
 			writeJSON(w, 405, map[string]string{"error": "GET/POST only"})
 		}
 	})
 
 	// 连接信息：只测试不保存
-	http.HandleFunc("/api/config/test", func(w http.ResponseWriter, r *http.Request) {
-		if !authOK(r) {
-			writeJSON(w, 403, map[string]string{"error": "token 无效"})
-			return
-		}
-		handleConfigTest(w, r)
-	})
+	mux.HandleFunc("/api/config/test", authWrite(handleConfigTest))
 
-	http.HandleFunc("/api/torrents/delete", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/api/torrents/delete", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			writeJSON(w, 405, map[string]string{"error": "POST only"})
 			return
 		}
-		if !authOK(r) {
-			writeJSON(w, 403, map[string]string{"error": "token 无效"})
+		if !requireAuth(w, r, true) {
 			return
 		}
 		_ = r.ParseForm()
@@ -1183,13 +1881,12 @@ func main() {
 		handleTorrentAction(w, r, "/api/v2/torrents/delete", url.Values{"hashes": {hashes}, "deleteFiles": {del}})
 	})
 
-	http.HandleFunc("/api/torrents/recheck", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/api/torrents/recheck", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			writeJSON(w, 405, map[string]string{"error": "POST only"})
 			return
 		}
-		if !authOK(r) {
-			writeJSON(w, 403, map[string]string{"error": "token 无效"})
+		if !requireAuth(w, r, true) {
 			return
 		}
 		_ = r.ParseForm()
@@ -1214,13 +1911,12 @@ func main() {
 	})
 
 	// 完整补齐（B-002）：filePrio 全部 → 1 → recheck → start，三步如实回报
-	http.HandleFunc("/api/torrents/fill", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/api/torrents/fill", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			writeJSON(w, 405, map[string]string{"error": "POST only"})
 			return
 		}
-		if !authOK(r) {
-			writeJSON(w, 403, map[string]string{"error": "token 无效"})
+		if !requireAuth(w, r, true) {
 			return
 		}
 		handleFill(w, r)
@@ -1228,9 +1924,12 @@ func main() {
 
 	for name, endpoint := range map[string]string{"pause": "/api/v2/torrents/stop", "resume": "/api/v2/torrents/start"} {
 		name, endpoint := name, endpoint
-		http.HandleFunc("/api/torrents/"+name, func(w http.ResponseWriter, r *http.Request) {
-			if r.Method != http.MethodPost || !authOK(r) {
-				writeJSON(w, 403, map[string]string{"error": "拒绝访问"})
+		mux.HandleFunc("/api/torrents/"+name, func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodPost {
+				writeJSON(w, 405, map[string]string{"error": "POST only"})
+				return
+			}
+			if !requireAuth(w, r, true) {
 				return
 			}
 			_ = r.ParseForm()
@@ -1241,6 +1940,57 @@ func main() {
 			}
 			handleTorrentAction(w, r, endpoint, url.Values{"hashes": {hashes}})
 		})
+	}
+	return mux
+}
+
+func main() {
+	var addr, qbitURL, token, pathMap, qbitUser, qbitPass, configFile string
+	flag.StringVar(&addr, "addr", env("LISTEN_ADDR", "127.0.0.1:18080"), "监听地址")
+	flag.StringVar(&qbitURL, "qbit", env("QBIT_URL", "http://127.0.0.1:10001"), "qBittorrent WebUI 地址")
+	flag.StringVar(&token, "token", env("TOKEN", ""), "访问令牌（留空=自动生成并持久化到配置目录，打印在日志里）")
+	flag.StringVar(&pathMap, "pathmap", env("PATH_MAP", ""), "路径映射，逗号分隔 from=to，例如 /vol2/1000/qbit=/data/qbit")
+	flag.StringVar(&qbitUser, "qbit-user", env("QBIT_USER", ""), "qBittorrent WebUI 用户名（留空=按 IP 白名单免登录）")
+	flag.StringVar(&qbitPass, "qbit-pass", env("QBIT_PASS", ""), "qBittorrent WebUI 密码（配合 -qbit-user 使用）")
+	flag.StringVar(&configFile, "config", env("CONFIG_FILE", defaultConfigFile()), "连接信息配置文件路径；文件存在时优先于 qbit 相关环境变量")
+	sessionTTL := flag.Duration("session-ttl", envDuration("SESSION_TTL", defaultSessionTTL), "浏览器会话 Cookie 有效期（默认 168h = 7 天）")
+	rotateGrace := flag.Duration("rotate-grace", envDuration("TOKEN_ROTATE_GRACE", defaultRotateGrace), "令牌轮换后旧令牌的宽限期（默认 10m）")
+	doRotateToken := flag.Bool("rotate-token", false, "本机生成新的访问令牌并写入令牌文件后退出（仅文件来源可用）")
+	doPrintToken := flag.Bool("print-token", false, "打印当前令牌来源与值后退出（仅文件来源打印值）")
+	showVersion := flag.Bool("version", false, "打印版本信息后退出")
+	flag.Parse()
+
+	if *showVersion {
+		printVersion()
+		return
+	}
+	// 两个一次性 CLI：不启动 HTTP 服务。
+	if *doRotateToken {
+		os.Exit(rotateTokenCLI(token, configFile))
+	}
+	if *doPrintToken {
+		os.Exit(printTokenCLI(token, configFile))
+	}
+
+	cfg = config{addr: addr, qbit: qbitURL, token: token, pathMap: map[string]string{}, timeout: 30 * time.Second,
+		user: strings.TrimSpace(qbitUser), pass: qbitPass, sessionTTL: *sessionTTL, rotateGrace: *rotateGrace}
+	for _, pair := range strings.Split(pathMap, ",") {
+		if pair == "" {
+			continue
+		}
+		kv := strings.SplitN(pair, "=", 2)
+		if len(kv) == 2 {
+			cfg.pathMap[kv[0]] = kv[1]
+		}
+	}
+	// 配置文件存在则以文件为准（覆盖 QBIT_URL / QBIT_USER / QBIT_PASS）；TOKEN 只认环境变量。
+	applyConnFile(configFile)
+
+	// TOKEN 留空时自动生成并尽量持久化：上架后默认必须是「有鉴权」状态，
+	// 不能靠用户自己去读文档补一个 TOKEN。
+	cfg.token, cfg.tokenSource = resolveToken(token, configFile)
+	if tokenSourceKind(cfg.tokenSource) == "file" {
+		cfg.tokenPath = tokenFilePath(configFile)
 	}
 
 	qURL, qUser, qPass, qSource := connNow()
@@ -1253,22 +2003,24 @@ func main() {
 		cfgDesc = "file:" + configFile
 	}
 	log.Printf("qbitfm %s（commit %s）启动：listen=%s qbit=%s token=%s qbit-auth=%s pathmap=%v config=%s",
-		version, commit, addr, qURL, tokenSource, map[bool]string{true: "账号密码", false: "IP 白名单"}[qUser != ""], cfg.pathMap, cfgDesc)
+		version, commit, addr, qURL, cfg.tokenSource, map[bool]string{true: "账号密码", false: "IP 白名单"}[qUser != ""], cfg.pathMap, cfgDesc)
 	// 自动生成的令牌要打得显眼：这正是「上架后用户怎么进来」的唯一入口。
 	// 显式配置的 TOKEN 只报来源，绝不回显值。
 	switch {
-	case strings.HasPrefix(tokenSource, "generated:"):
+	case strings.HasPrefix(cfg.tokenSource, "generated:"):
 		log.Printf("访问令牌（自动生成，已保存至 %s，重启/升级不变）：%s", tokenFilePath(configFile), cfg.token)
-		log.Printf("访问地址：http://<本机IP>:<端口>/?token=%s（浏览器会记住令牌，之后直接开首页即可）", cfg.token)
-	case tokenSource == "generated-temp":
+		log.Printf("首次访问：http://<本机IP>:<端口>/?token=<上面的令牌>（只用于一次性引导，会立刻跳转到不含令牌的地址）")
+		log.Printf("也可以在页面登录框直接粘贴令牌；CLI 请用 -H 'X-Token: <令牌>'")
+	case cfg.tokenSource == "generated-temp":
 		log.Printf("访问令牌（自动生成，未能落盘，重启后会变）：%s", cfg.token)
 		log.Printf("建议挂载一个可写目录并把 CONFIG_FILE 指过去，或显式设置 TOKEN 以固定令牌")
-	case strings.HasPrefix(tokenSource, "file:"):
+	case strings.HasPrefix(cfg.tokenSource, "file:"):
 		log.Printf("访问令牌（读取自 %s）：%s", tokenFilePath(configFile), cfg.token)
-	case tokenSource == "none":
+	case cfg.tokenSource == "none":
 		log.Printf("访问令牌：未启用鉴权（生成失败）—— 请立刻显式设置 TOKEN")
 	}
-	if err := http.ListenAndServe(addr, nil); err != nil {
+	log.Printf("会话 Cookie：HttpOnly + SameSite=Strict，有效期 %s；HTTPS/反代 X-Forwarded-Proto: https 时自动加 Secure", sessionTTLOf())
+	if err := http.ListenAndServe(addr, newMux()); err != nil {
 		log.Fatal(err)
 	}
 }

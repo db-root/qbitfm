@@ -230,11 +230,11 @@ docker logs --tail 3 qbitfm | tail -1
 要点：
 
 - **优先级：配置文件 > 环境变量**。`/config/qbitfm.json` 存在就以它为准，`QBIT_URL` / `QBIT_USER` / `QBIT_PASS` 会被忽略；删掉该文件并重启进程即回到环境变量
-- **`TOKEN` 不进配置文件、界面也不提供入口**（避免改错把自己锁在门外）。显式设置只能走环境变量 / 启动参数；**留空时自动生成**：
-  - 生成 32 位随机串并写入 `<配置目录>/token`（`0600`），重启、升级后不变，书签不失效
-  - 同时打印在启动日志里（`docker logs qbitfm` 可见），这是用户首次进入的唯一入口
+- **访问令牌**：留空时自动生成 32 位随机串并写入 `<配置目录>/token`（`0600`），重启、升级后不变；同时**打印一次**在启动日志里（`docker logs qbitfm` 可见），这是用户首次进入的入口
+  - 显式设置 `TOKEN` 环境变量 / `-token` 时以它为准，且不会落盘
   - 目录不可写（只读容器没挂 `/config`）时退化成「临时令牌」，日志明确警告「重启后会变」
-  - 界面上只显示「已启用 / 未启用」
+- **令牌轮换**：来源是令牌文件时，界面「设置 → 轮换访问令牌」可用（re-auth + 只显示一次 + 旧令牌 10 分钟宽限 + 当前浏览器换发会话）；来源是环境变量时只读，并提示「由 TOKEN 环境变量提供，界面不可修改」
+- **浏览器地址栏不再出现令牌**：登录框提交令牌 → HttpOnly + SameSite=Strict 会话 Cookie；`/?token=` 只做一次性引导（302 清地址栏）；CLI 用 `X-Token` / `Bearer`。详见 [AUTH.md](AUTH.md)
 - 配置文件权限固定 `0600`、原子写入（`.tmp` + rename）；密码只存在里面与进程内存，接口只回 `hasPass` 布尔值，日志里不会出现
 - 备份/迁移时别把 `config/` 目录一起提交到 Git（示例 `.gitignore` 已忽略 `config/`）
 - 想切回「IP 白名单免登录」：勾选「清空密码并改用 IP 白名单」保存即可（用户名会一并清空）
@@ -243,6 +243,18 @@ docker logs --tail 3 qbitfm | tail -1
 > **升级注意（老部署必看）**：0.3.x 的 compose 没有 `/config` 挂载。升到 0.4.0 后如果只换镜像、不补挂载，界面会是**只读**状态（能看能测、不能存）。想用界面改配置，先按上面加 `./config:/config` 与 `CONFIG_FILE`，再 `docker compose up -d`。
 >
 > 反过来，如果你习惯继续用 `.env` 管连接信息，什么都不用改：没有 `/config` 挂载、没有配置文件时，行为与 0.3.x 完全一致（`config=env`）。
+
+## 令牌放在哪儿（三种部署形态）
+
+令牌文件永远在**配置文件同目录**（`tokenFilePath` = `filepath.Dir(CONFIG_FILE)/token`），没有任何硬编码目录：
+
+| 形态 | CONFIG_FILE | 令牌文件 | 首次取令牌 | 轮换 |
+|---|---|---|---|---|
+| 二进制 / systemd | `$XDG_CONFIG_HOME/qbitfm/config.json` 或 `~/.config/qbitfm/config.json` | 同目录 `token` | 启动日志；或 `qbitfm -print-token` | 界面；或 `-rotate-token` + 重启 |
+| Docker | `/config/qbitfm.json`（`/config` 是可写卷） | `/config/token` | `docker logs qbitfm`；或 `docker exec qbitfm /app/qbitfm -print-token` | 界面（推荐）；或 `-rotate-token` + 重启容器 |
+| 飞牛 FPK | `/var/apps/qbitfm/etc/qbitfm.json`（`etc` → `/vol1/@appconf/qbitfm`） | `/var/apps/qbitfm/etc/token` → 落在 `@appconf`，升级保留 | 应用日志 `@appdata/logs/qbitfm.log`；或 `-print-token` | 界面；或 `-rotate-token` + 重启应用 |
+
+> FPK 的启动参数固定为 `-addr 0.0.0.0:18099 -config /var/apps/qbitfm/etc/qbitfm.json`，**不要设 `TOKEN` 环境变量**——否则界面轮换会被判成「env 只读」。
 
 ## 反代为 HTTPS / 域名访问
 
@@ -254,7 +266,14 @@ location /qbitfm/ {
 }
 ```
 
-若通过反代访问，注意：`TOKEN` 仍然必需；不要把带 token 的链接公开。
+若通过反代访问：
+
+- 必须转发 `X-Forwarded-Proto: https`，否则会话 Cookie 不会带 `Secure`（内网 HTTP 场景这是有意的：带了 Secure 浏览器就不回传 Cookie，登录直接失效）
+- 不要把带 token 的链接公开；会话 Cookie 生效后地址栏本来就不带令牌
+
+```nginx
+proxy_set_header X-Forwarded-Proto $scheme;
+```
 
 ---
 
@@ -293,13 +312,16 @@ docker compose up -d
 ## 部署后验收清单（逐项打勾）
 
 ~~~bash
-TOKEN=$(grep '^TOKEN=' .env | cut -d= -f2)
+TOKEN=$(docker exec qbitfm /app/qbitfm -print-token | sed -n 's/^令牌：//p')
 
 curl -s http://127.0.0.1:18099/healthz                                     # 期望 ok
 curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18099/api/audit      # 期望 403（鉴权生效）
 curl -s http://127.0.0.1:18099/ | grep -o '<title>[^<]*'                     # 期望 qbitFM · 文件校验工具
-curl -s "http://127.0.0.1:18099/api/audit?token=$TOKEN&refresh=1" \
+curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:18099/api/audit?token=$TOKEN"   # 期望 403：?token= 只做引导
+curl -s -H "X-Token: $TOKEN" "http://127.0.0.1:18099/api/audit?refresh=1" \
   | python3 -c 'import sys,json;d=json.load(sys.stdin);print({k:d.get(k) for k in ("total","ok","partial","zombie","incomplete")}, d.get("error"))'
+curl -s -D - -o /dev/null "http://127.0.0.1:18099/?token=$TOKEN" | grep -iE '^(location|set-cookie)'   # 302 到 / + HttpOnly Cookie
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:18099/api/session  # 期望 200（authed:false 也算正常）
 docker inspect qbitfm --format 'net={{.HostConfig.NetworkMode}} ro={{.HostConfig.ReadonlyRootfs}}'
 ~~~
 
@@ -321,7 +343,15 @@ docker compose up -d             # 改过环境变量后必须重建容器
 
 **换 qbit 地址 / 改密码**：改 .env → docker compose up -d（环境变量不会热生效）。
 
-**生成 TOKEN**：openssl rand -hex 16。
+**找回 / 轮换 TOKEN**：
+
+```bash
+docker exec qbitfm /app/qbitfm -print-token     # 打印来源与令牌（仅文件来源打印值）
+docker exec qbitfm /app/qbitfm -rotate-token    # 生成新令牌写盘（需重启容器生效）
+docker compose restart qbitfm
+```
+
+界面轮换是热的（立即生效、旧令牌 10 分钟宽限），优先用界面。
 
 ## 回滚 / 卸载
 
@@ -340,14 +370,16 @@ docker rmi qbitfm:0.7.6        # 需要时再删镜像（旧 tag 保留即可秒
 | 现象 | 检查 |
 |---|---|
 | 全部种子「整包缺失」 | 容器内 `ls <save_path>` 是否有内容；`PATH_MAP` 是否需要 |
-| 页面 403 | `TOKEN` 是否带上；反代是否吞了查询参数或 `X-Token` 头 |
+| 页面 403 | 会话是否过期（重新登录）；CLI 是否带了 `X-Token` 头；反代是否吞掉了 `X-Token` 头或 `Set-Cookie` |
 | `/api/audit` 返回 `error` | 容器到 qbit WebUI 的网络；qbit 的 IP 白名单（`WebUI\AuthSubnetWhitelist`）；配了账号密码则看日志里的登录失败文案 |
 | 日志 `qBittorrent 登录失败：HTTP 403` | 账号权限不足，或 `QBIT_URL` 打到了反代/别的服务 |
 | 日志 `来源 IP 已被封禁` | 连续登录失败触发 qbit 封禁：换 IP，或在 qbit 里清掉 ban 后重试 |
 | 删除报 502 | qbit 返回了什么；常见是 hash 不存在或 qbit 版本接口名不同 |
 | 扫描很慢 | 种子数很多或磁盘休眠；可先只挂载需要的分类目录 |
 | 日志 登录失败：HTTP 204 | 0.3.0 及更早只认 200；升级到 0.3.1+（qBittorrent 5.x 登录成功返回 204） |
-| URL 带了 token 仍报 token 无效 | 反代去掉了 query string，或浏览器 localStorage 存了旧 token（清掉重输） |
+| URL 带了 token 仍报 token 无效 | 令牌已被轮换/env 改动；`?token=` 只做一次性引导，不会让接口放行——重新登录或 `-print-token` 核对 |
+| 登录一直 429 | 同 IP 15 分钟内失败超过 10 次；等窗口过去或重启进程 |
+| 提示「由 TOKEN 环境变量提供，界面不可修改」 | 部署时设了 `TOKEN`；改用令牌文件（去掉 `TOKEN`，保留可写 `CONFIG_FILE` 目录）才能在界面轮换 |
 
 ---
 
