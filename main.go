@@ -1020,9 +1020,8 @@ func handleFill(w http.ResponseWriter, r *http.Request) {
 // 才生效（界面只提示，不会偷偷重启）。
 
 const (
-	// defaultListenAddr 是配置文件没写 listen 时的监听地址：只对本机开放，安全优先。
-	// Docker / FPK 由各自随包的配置文件写明 0.0.0.0:18099。
-	defaultListenAddr = "127.0.0.1:18080"
+	// 容器标记文件：存在即认为是容器环境（用于推导默认监听地址 / 默认配置路径）。
+	defaultContainerMarker = "/.dockerenv"
 	// defaultQbitURL 是配置文件没写 qbitUrl 时的 qBittorrent WebUI 地址。
 	defaultQbitURL = "http://127.0.0.1:10001"
 	// defaultTimeoutSeconds 是访问 qBittorrent 的 HTTP 超时（秒）。
@@ -1164,7 +1163,7 @@ func durationFromDoc(raw string, def time.Duration, field string, problems *[]st
 func configFromDoc(doc configDoc) (config, string) {
 	problems := make([]string, 0, 4)
 	c := config{
-		addr:        defaultListenAddr,
+		addr:        defaultListenAddr(),
 		qbit:        defaultQbitURL,
 		pathMap:     map[string]string{},
 		timeout:     defaultTimeoutSeconds * time.Second,
@@ -1175,7 +1174,7 @@ func configFromDoc(doc configDoc) (config, string) {
 	if s := strings.TrimSpace(doc.Listen); s != "" {
 		if _, _, err := net.SplitHostPort(s); err != nil {
 			problems = append(problems, fmt.Sprintf(
-				"listen=%q 不是合法的 host:port（%v），已改用默认 %s", s, err, defaultListenAddr))
+				"listen=%q 不是合法的 host:port（%v），已改用默认 %s", s, err, defaultListenAddr()))
 		} else {
 			c.addr = s
 		}
@@ -1313,6 +1312,26 @@ func loadConfig(path string) {
 
 // ---------------- 连接信息：配置文件 / 界面查看与修改（B-003） ----------------
 
+// containerMarker 是容器标记文件路径。做成变量只是为了能在测试里指到临时文件，
+// 生产运行时永远等于 /.dockerenv。
+var containerMarker = defaultContainerMarker
+
+// inContainer 判断当前是否跑在容器里（Docker 等）。
+func inContainer() bool {
+	_, err := os.Stat(containerMarker)
+	return err == nil
+}
+
+// defaultListenAddr 返回配置文件没写 listen 时的监听地址：
+//   - 容器内：0.0.0.0:18099 —— 否则宿主/端口映射根本访问不到（镜像里已不再有 ENV 兜底）
+//   - 二进制 / systemd：127.0.0.1:18080 —— 只对本机开放，安全优先
+func defaultListenAddr() string {
+	if inContainer() {
+		return "0.0.0.0:18099"
+	}
+	return "127.0.0.1:18080"
+}
+
 // defaultConfigFile 返回配置文件的默认路径，按运行环境自适应：
 //   - 容器内（存在 /.dockerenv）：/config/qbitfm.json —— 根文件系统通常是只读的，/config 是唯一可写卷
 //   - 普通用户 / 二进制安装：$XDG_CONFIG_HOME 或 ~/.config 下的 qbitfm/config.json
@@ -1323,7 +1342,7 @@ func loadConfig(path string) {
 // 说明：这里的 os.UserConfigDir() 只是「用户配置目录」的通用约定（标准库内部会参考
 // HOME / XDG_CONFIG_HOME 定位目录），不参与任何配置值的读取——配置值只来自上面那些文件。
 func defaultConfigFile() string {
-	if _, err := os.Stat("/.dockerenv"); err == nil {
+	if inContainer() {
 		return "/config/qbitfm.json"
 	}
 	if d, err := os.UserConfigDir(); err == nil && d != "" {
@@ -1593,7 +1612,7 @@ func tokenPrintCommand() string {
 		// FPK：/var/apps/qbitfm/etc/qbitfm.json → 包内自带的 cmd/token 包装脚本
 		return filepath.Dir(filepath.Dir(cfgPath)) + "/cmd/token"
 	}
-	if _, err := os.Stat("/.dockerenv"); err == nil {
+	if inContainer() {
 		// 容器内二进制固定在 /qbitfm；容器名默认 qbitfm，按实际替换
 		return "docker exec qbitfm /qbitfm -print-token"
 	}

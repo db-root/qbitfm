@@ -17,7 +17,7 @@ if _pid=$(read_pid); then
 fi
 
 LISTEN=$(read_listen 2>/dev/null) || true
-[ -n "${LISTEN:-}" ] || LISTEN="127.0.0.1:18080（配置文件未写 listen 时的默认值）"
+[ -n "${LISTEN:-}" ] || LISTEN="0.0.0.0:18099（配置文件未写 listen 时的默认值）"
 
 BIN=$(binary_path)
 if [ ! -x "$BIN" ]; then

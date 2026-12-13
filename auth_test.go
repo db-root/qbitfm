@@ -21,7 +21,7 @@ func testEnv(t *testing.T, token string) string {
 	tokenMu.Lock()
 	saved := cfg
 	cfg = config{
-		addr:        defaultListenAddr,
+		addr:        defaultListenAddr(),
 		qbit:        defaultQbitURL,
 		token:       token,
 		tokenSource: "generated:" + tokenFilePath(cfgPath),

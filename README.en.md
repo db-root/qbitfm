@@ -187,7 +187,7 @@ go run . -config /tmp/qbitfm-dev.json
 
 | Field | Default | Description |
 |---|---|---|
-| `listen` | `127.0.0.1:18080` | Listen address (`0.0.0.0:18099` in containers/FPK). **Requires a restart to take effect** |
+| `listen` | `0.0.0.0:18099` in containers, `127.0.0.1:18080` otherwise | Listen address (auto-detected; the config file wins). **Requires a restart to take effect** |
 | `qbitUrl` | `http://127.0.0.1:10001` | qBittorrent WebUI base URL |
 | `qbitUser` | empty | qBittorrent WebUI username; empty = rely on IP whitelist |
 | `qbitPass` | empty | qBittorrent WebUI password, used together with `qbitUser` |

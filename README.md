@@ -254,7 +254,7 @@ go run . -config /tmp/qbitfm-dev.json
 
 | 字段 | 默认值 | 说明 |
 |---|---|---|
-| `listen` | `127.0.0.1:18080` | 监听地址；容器/FPK 用 `0.0.0.0:18099`。**改完需要重启进程才生效** |
+| `listen` | 容器内 `0.0.0.0:18099`，二进制 `127.0.0.1:18080` | 监听地址（按是否容器自适应，配置文件写了就以它为准）。**改完需要重启进程才生效** |
 | `qbitUrl` | `http://127.0.0.1:10001` | qBittorrent WebUI 地址 |
 | `qbitUser` | 空（＝IP 白名单模式） | qBittorrent WebUI 用户名；填了就走账号密码登录 |
 | `qbitPass` | 空 | qBittorrent WebUI 密码，与 `qbitUser` 成对使用 |

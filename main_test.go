@@ -206,7 +206,7 @@ func TestLoadConfigCreatesDefaultFile(t *testing.T) {
 	if cfg.configError != "" {
 		t.Fatalf("首次生成不该产生 configError，得到 %q", cfg.configError)
 	}
-	if cfg.addr != defaultListenAddr || cfg.qbit != defaultQbitURL {
+	if cfg.addr != defaultListenAddr() || cfg.qbit != defaultQbitURL {
 		t.Fatalf("默认值不对：addr=%q qbit=%q", cfg.addr, cfg.qbit)
 	}
 	if cfg.timeout != defaultTimeoutSeconds*time.Second {
@@ -298,7 +298,7 @@ func TestLoadConfigBadJSON(t *testing.T) {
 	if cfg.configError == "" || !strings.Contains(cfg.configError, "不是合法 JSON") {
 		t.Fatalf("坏 JSON 应写进 configError，得到 %q", cfg.configError)
 	}
-	if cfg.addr != defaultListenAddr || cfg.qbit != defaultQbitURL {
+	if cfg.addr != defaultListenAddr() || cfg.qbit != defaultQbitURL {
 		t.Fatalf("坏 JSON 时应退回默认值，得到 addr=%q qbit=%q", cfg.addr, cfg.qbit)
 	}
 	// 坏文件绝不能被程序覆盖（用户还要照着修），这里只做断言不做写入
@@ -364,7 +364,7 @@ func TestConfigFromDocDefaultsAndProblems(t *testing.T) {
 	if prob != "" {
 		t.Fatalf("空配置不该有问题，得到 %q", prob)
 	}
-	if c.addr != defaultListenAddr || c.qbit != defaultQbitURL ||
+	if c.addr != defaultListenAddr() || c.qbit != defaultQbitURL ||
 		c.sessionTTL != defaultSessionTTL || c.rotateGrace != defaultRotateGrace ||
 		c.timeout != defaultTimeoutSeconds*time.Second {
 		t.Fatalf("空配置应等于内置默认值，得到 %+v", c)
@@ -377,7 +377,7 @@ func TestConfigFromDocDefaultsAndProblems(t *testing.T) {
 		RotateGrace:    "-1m",
 		TimeoutSeconds: maxTimeoutSeconds + 1,
 	})
-	if c.addr != defaultListenAddr {
+	if c.addr != defaultListenAddr() {
 		t.Fatalf("坏 listen 应退回默认，得到 %q", c.addr)
 	}
 	if c.sessionTTL != defaultSessionTTL || c.rotateGrace != defaultRotateGrace {
@@ -440,5 +440,28 @@ func TestTokenFilePath(t *testing.T) {
 	}
 	if got := tokenFilePath("qbitfm.json"); got != "token" {
 		t.Fatalf("无目录时应在当前目录，得到 %q", got)
+	}
+}
+
+// 容器内默认监听必须是 0.0.0.0:18099（镜像已经没有 ENV 兜底，写 127.0.0.1 会从外面完全连不上）。
+func TestDefaultListenAddrContainerAware(t *testing.T) {
+	saved := containerMarker
+	t.Cleanup(func() { containerMarker = saved })
+
+	marker := filepath.Join(t.TempDir(), "dockerenv")
+	if err := os.WriteFile(marker, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	containerMarker = marker
+	if got := defaultListenAddr(); got != "0.0.0.0:18099" {
+		t.Fatalf("容器内默认监听应为 0.0.0.0:18099，得到 %q", got)
+	}
+	if got := defaultConfigFile(); got != "/config/qbitfm.json" {
+		t.Fatalf("容器内默认配置路径应为 /config/qbitfm.json，得到 %q", got)
+	}
+
+	containerMarker = filepath.Join(t.TempDir(), "not-a-container")
+	if got := defaultListenAddr(); got != "127.0.0.1:18080" {
+		t.Fatalf("非容器默认监听应为 127.0.0.1:18080，得到 %q", got)
 	}
 }
