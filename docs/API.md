@@ -314,6 +314,11 @@ curl -X POST 'http://127.0.0.1:18099/api/torrents/fill?token=xxx' \
 
 **保存并立即生效**（写文件 → 更新内存 → 清登录态 → 让 `/api/audit` 缓存失效 → 用新配置跑一次连通性测试）。
 请求体与 `/api/config/test` 相同，另支持 `"clearPass": true`。
+**所有字段都是可选的（部分更新）**：没出现的字段保持当前值，不会被清空——
+
+- 只发 `listen` / `pathMap` / `sessionTTL` / `rotateGrace` / `timeoutSeconds`：只改服务设置，qbit 三项与令牌相关状态原样不动
+- 只发 `qbitUrl` / `qbitUser` / `qbitPass` / `clearPass`：只改连接信息，服务设置原样不动；`qbitPass` 传空串 = 不修改；`clearPass:true` = 用户名密码一起清空（切回 IP 白名单）
+- 一个字段都没有（`{}` 或全是 `null`）→ 400 `{"error":"没有需要保存的字段"}`
 
 成功：
 
@@ -322,9 +327,7 @@ curl -X POST 'http://127.0.0.1:18099/api/torrents/fill?token=xxx' \
  "test":{"ok":true,"message":"连接成功","version":"v5.3.1","torrents":3,"authMode":"account"}}
 ```
 
-请求体除 `qbitUrl` / `qbitUser` / `qbitPass` / `clearPass` 外，还可以带
-`listen` / `pathMap`（对象或 `["/a=/b"]`）/ `sessionTTL` / `rotateGrace` / `timeoutSeconds`；
-**不带的字段沿用当前配置**。这些字段写进同一个配置文件：
+`pathMap` 支持对象或 `["/a=/b"]` 写法。这些字段写进同一个配置文件：
 
 - `pathMap` / `sessionTTL` / `rotateGrace` / `timeoutSeconds` / qbit 连接 —— **立即生效**
 - `listen` —— 写进文件，但**需要重启进程**才生效；此时响应 `restartRequired=true`（程序不会自己重启）
@@ -334,7 +337,8 @@ curl -X POST 'http://127.0.0.1:18099/api/torrents/fill?token=xxx' \
 | 保存成功 | 200 | 见上（`test.ok=false` 时也照样保存成功，只是如实报告连不上） |
 | 配置目录不可写 | 409 | `{"error":"配置目录不可写：/config 目录不存在"}` |
 | 参数非法（URL） | 400 | `{"error":"地址必须以 http:// 或 https:// 开头"}` |
-| 参数非法（listen/时长/超时） | 400 | `{"error":"listen=\"0.0.0.0\" 不是合法的 host:port（例如 0.0.0.0:18099）"}` 等 |
+| 参数非法（listen/时长/超时） | 400 | `{"error":"listen=\"0.0.0.0\" 不是合法的 host:port（例如 0.0.0.0:18099）"}` 等；**校验失败时配置文件一个字节都不改** |
+| 没有可保存的字段 | 400 | `{"error":"没有需要保存的字段"}` |
 | 请求体不是 JSON | 400 | `{"error":"请求体不是合法 JSON"}` |
 | 写盘失败 | 500 | `{"error":"写入配置文件失败：..."}` |
 | 未鉴权 | 403 | `{"error":"token 无效"}` |
@@ -342,5 +346,6 @@ curl -X POST 'http://127.0.0.1:18099/api/torrents/fill?token=xxx' \
 注意：
 
 - **保存不因连通性测试失败而回滚**：宁可留下用户填的值（可以在界面上继续改），也不要把整份配置丢掉；响应里的 `test` 会如实反映结果
-- 保存后**登录态会被清空**（换掉 Cookie Jar 并置 `loggedIn=false`），下一次请求用新账号重新登录
+- **只有请求带上了 qbit 连接字段才会跑连通性测试**：只改服务设置时响应里的 `test` 是 `null`，保存也不会被 qBittorrent 连不上拖住
+- **只有连接信息真的变了才清登录态**（换掉 Cookie Jar 并置 `loggedIn=false`），下一次请求用新账号重新登录；只改服务设置不影响正在用的 qbit 会话
 - 保存成功后 `/api/audit` 的 60 秒缓存立即失效，下一次巡检即按新配置执行

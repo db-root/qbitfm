@@ -1355,15 +1355,31 @@ func defaultConfigFile() string {
 // 指针字段 = 「不传就沿用当前值」：旧页面只传 qbit 三项也照样工作。
 // 密码只在这里和内存里出现，任何响应/日志都不得回显。
 type connReq struct {
-	QbitURL        string       `json:"qbitUrl"`
-	QbitUser       string       `json:"qbitUser"`
-	QbitPass       string       `json:"qbitPass"`
-	ClearPass      bool         `json:"clearPass"`
+	QbitURL        *string      `json:"qbitUrl"`
+	QbitUser       *string      `json:"qbitUser"`
+	QbitPass       *string      `json:"qbitPass"`
+	ClearPass      *bool        `json:"clearPass"`
 	Listen         *string      `json:"listen"`
 	PathMap        *pathMapJSON `json:"pathMap"`
 	SessionTTL     *string      `json:"sessionTTL"`
 	RotateGrace    *string      `json:"rotateGrace"`
 	TimeoutSeconds *int         `json:"timeoutSeconds"`
+}
+
+// qbitTouched 报告请求体里是否带上了 qBittorrent 连接相关字段。
+// 只有带了才需要跑连通性测试：改监听地址/路径映射不该被 qbit 拖住。
+func (r connReq) qbitTouched() bool {
+	if r.QbitURL != nil || r.QbitUser != nil || r.QbitPass != nil {
+		return true
+	}
+	return r.ClearPass != nil && *r.ClearPass
+}
+
+// empty 报告请求体里一个可保存字段都没有（空对象或全是 null）。
+func (r connReq) empty() bool {
+	return r.QbitURL == nil && r.QbitUser == nil && r.QbitPass == nil && r.ClearPass == nil &&
+		r.Listen == nil && r.PathMap == nil && r.SessionTTL == nil && r.RotateGrace == nil &&
+		r.TimeoutSeconds == nil
 }
 
 // writeConfigFile 原子写配置文件：<path>.tmp → rename，权限固定 0600
@@ -1849,22 +1865,30 @@ func handleConfigTest(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": err.Error()})
 		return
 	}
-	rawURL, err := normalizeQbitURL(req.QbitURL)
+	// 部分更新语义：没带 qbitUrl 就用当前生效地址来测，不强迫调用方重复填。
+	live := liveNow()
+	rawURL := live.qbit
+	if req.QbitURL != nil {
+		rawURL = *req.QbitURL
+	}
+	rawURL, err = normalizeQbitURL(rawURL)
 	if err != nil {
 		writeJSON(w, 400, map[string]string{"error": err.Error()})
 		return
 	}
-	user := strings.TrimSpace(req.QbitUser)
+	user := live.user
+	if req.QbitUser != nil {
+		user = strings.TrimSpace(*req.QbitUser)
+	}
 	// 留空 = 沿用当前密码（界面上「已设置，留空表示不修改」）；勾了 clearPass 才是真的空密码。
-	pass := req.QbitPass
-	if req.ClearPass {
+	pass := live.pass
+	switch {
+	case req.ClearPass != nil && *req.ClearPass:
 		// 「清空密码」= 切回 IP 白名单模式：用户名也一并清掉，
 		// 否则会留下「有用户名、空密码」这种登录必然失败的组合。
 		user, pass = "", ""
-	} else if pass == "" {
-		if curPass := liveNow().pass; curPass != "" {
-			pass = curPass
-		}
+	case req.QbitPass != nil && *req.QbitPass != "":
+		pass = *req.QbitPass
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
@@ -1890,9 +1914,9 @@ func handleConfigSave(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": err.Error()})
 		return
 	}
-	rawURL, err := normalizeQbitURL(req.QbitURL)
-	if err != nil {
-		writeJSON(w, 400, map[string]string{"error": err.Error()})
+	// 部分更新：一个可保存字段都没有就直说，别写空文件也别假装成功。
+	if req.empty() {
+		writeJSON(w, 400, map[string]string{"error": "没有需要保存的字段"})
 		return
 	}
 	live := liveNow()
@@ -1900,16 +1924,8 @@ func handleConfigSave(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 409, map[string]string{"error": "配置目录不可写：" + reason})
 		return
 	}
-	user := strings.TrimSpace(req.QbitUser)
-	pass := live.pass
-	switch {
-	case req.ClearPass:
-		// 同 /api/config/test：清空密码即切回 IP 白名单，用户名一并清空。
-		user, pass = "", ""
-	case req.QbitPass != "":
-		pass = req.QbitPass
-	}
-	// 以运行中的配置为底稿，只覆盖请求带过来的字段：旧页面只传 qbit 三项也能工作。
+	// 以运行中的配置为底稿，只覆盖请求带过来的字段：
+	// 没出现的字段 = 保持原值（不是清空），旧的整表单提交也照样工作。
 	doc := config{
 		addr:        live.addr,
 		qbit:        live.qbit,
@@ -1920,7 +1936,28 @@ func handleConfigSave(w http.ResponseWriter, r *http.Request) {
 		rotateGrace: live.rotateGrace,
 		timeout:     live.timeout,
 	}.docOf()
-	doc.QbitURL, doc.QbitUser, doc.QbitPass = rawURL, user, pass
+	if req.QbitURL != nil {
+		rawURL, err := normalizeQbitURL(*req.QbitURL)
+		if err != nil {
+			writeJSON(w, 400, map[string]string{"error": err.Error()})
+			return
+		}
+		doc.QbitURL = rawURL
+	}
+	doc.QbitUser, doc.QbitPass = live.user, live.pass
+	switch {
+	case req.ClearPass != nil && *req.ClearPass:
+		// 同 /api/config/test：清空密码即切回 IP 白名单，用户名一并清空。
+		doc.QbitUser, doc.QbitPass = "", ""
+	default:
+		if req.QbitUser != nil {
+			doc.QbitUser = strings.TrimSpace(*req.QbitUser)
+		}
+		// 密码留空 = 不修改（界面上的「已设置，留空表示不修改」）。
+		if req.QbitPass != nil && *req.QbitPass != "" {
+			doc.QbitPass = *req.QbitPass
+		}
+	}
 	if req.Listen != nil {
 		doc.Listen = strings.TrimSpace(*req.Listen)
 	}
@@ -1947,21 +1984,31 @@ func handleConfigSave(w http.ResponseWriter, r *http.Request) {
 	}
 	// 写盘成功即视为已保存：即使后面测试失败也不回滚（否则用户改错一个字就丢掉整份配置）。
 	applyLive(doc)
-	resetQbitSession() // 强制下次重新登录，避免继续用旧账号的 SID
+	// 连接信息没变就别动登录态：只保存服务设置不该把正在用的 qbit 会话踢掉。
+	qbitChanged := doc.QbitURL != live.qbit || doc.QbitUser != live.user || doc.QbitPass != live.pass
+	if qbitChanged {
+		resetQbitSession() // 强制下次重新登录，避免继续用旧账号的 SID
+	}
 	cacheMu.Lock()
 	cacheRep = nil // 让 /api/audit 缓存失效，立刻按新配置重扫
 	cacheMu.Unlock()
 
-	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
-	defer cancel()
-	pr, perr := probeQbit(ctx, rawURL, user, pass)
-	test := connTestResp{OK: perr == nil, Message: "连接成功", AuthMode: authModeOf(user)}
-	if perr != nil {
-		test.Message = perr.Error()
-	} else {
-		test.Version = pr.Version
-		n := pr.Torrents
-		test.Torrents = &n
+	// 只有这次真的带了 qBittorrent 连接字段才测试连通性：
+	// 只改服务设置时 test=null，也绝不因为连不上 qbit 而阻塞保存。
+	var test *connTestResp
+	if req.qbitTouched() {
+		ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+		defer cancel()
+		pr, perr := probeQbit(ctx, doc.QbitURL, doc.QbitUser, doc.QbitPass)
+		tr := connTestResp{OK: perr == nil, Message: "连接成功", AuthMode: authModeOf(doc.QbitUser)}
+		if perr != nil {
+			tr.Message = perr.Error()
+		} else {
+			tr.Version = pr.Version
+			n := pr.Torrents
+			tr.Torrents = &n
+		}
+		test = &tr
 	}
 	// listen 改了要重启才生效：如实告诉界面，绝不偷偷重启进程。
 	restart := doc.Listen != live.addr
