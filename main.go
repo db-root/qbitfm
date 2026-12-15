@@ -494,6 +494,24 @@ func resolvePath(p string) string {
 	return p
 }
 
+// classifySeverity 把「缺失文件」分成四态。
+// 注意 missingFiles/error 是 qBittorrent 发现文件被外部删除后落的错误态
+// （此时 progress 会变成 0），不能当成「还没下完」，否则用户手动删掉的种子
+// 会被误判为 incomplete。未下完只认真正处于下载流程里的状态。
+func classifySeverity(missingCount, fileCount int, progress float64, state string) string {
+	switch {
+	case missingCount == 0:
+		return "ok"
+	case progress < 0.999 && state != "missingFiles" && state != "error" &&
+		!strings.HasPrefix(state, "paused") && !strings.HasPrefix(state, "stopped"):
+		return "incomplete"
+	case missingCount == fileCount:
+		return "zombie"
+	default:
+		return "partial"
+	}
+}
+
 func buildReport(ctx context.Context) *report {
 	start := time.Now()
 	var ts []torrent
@@ -537,17 +555,7 @@ func buildReport(ctx context.Context) *report {
 					}
 				}
 			}
-			// 未下完的种子本来就缺文件（还没下到），单独归类避免误报
-			switch {
-			case it.MissingCount == 0:
-				it.Severity = "ok"
-			case t.Progress < 0.999 && !strings.HasPrefix(t.State, "paused") && !strings.HasPrefix(t.State, "stopped"):
-				it.Severity = "incomplete"
-			case it.MissingCount == it.FileCount:
-				it.Severity = "zombie"
-			default:
-				it.Severity = "partial"
-			}
+			it.Severity = classifySeverity(it.MissingCount, it.FileCount, t.Progress, t.State)
 			items[i] = it
 		}(i, t)
 	}

@@ -525,3 +525,28 @@ func TestItemTagsMarshalEmpty(t *testing.T) {
 		t.Fatalf("空标签应序列化成 \"tags\":[]，得到 %s", string(b))
 	}
 }
+
+func TestClassifySeverityMissingFilesIsNotIncomplete(t *testing.T) {
+	cases := []struct {
+		name           string
+		missing, files int
+		progress       float64
+		state          string
+		want           string
+	}{
+		{"ok", 0, 10, 1, "stalledUP", "ok"},
+		// 用户手动删文件后 qbit 会落到 missingFiles 且 progress=0，应按缺失归类
+		{"missingFiles partial", 1, 110, 0, "missingFiles", "partial"},
+		{"missingFiles zombie", 10, 10, 0, "missingFiles", "zombie"},
+		{"error partial", 2, 10, 0, "error", "partial"},
+		// 仍在下载流程中的才算未下完
+		{"downloading", 3, 10, 0.4, "downloading", "incomplete"},
+		{"stalledDL", 3, 10, 0.4, "stalledDL", "incomplete"},
+		{"pausedDL", 3, 10, 0.4, "pausedDL", "partial"},
+	}
+	for _, c := range cases {
+		if got := classifySeverity(c.missing, c.files, c.progress, c.state); got != c.want {
+			t.Errorf("%s: got %s, want %s", c.name, got, c.want)
+		}
+	}
+}
