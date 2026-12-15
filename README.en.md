@@ -338,7 +338,6 @@ Roughly 10 MB (static binary + `ca-certificates`/`tzdata` in an Alpine base).
 
 - [x] Recheck / refill button (v0.2.0)
 - [x] Username/password login for qBittorrent WebUI (`qbitUser`/`qbitPass` in the config file)
-- [ ] Scheduled daily audit + notifications (webhook / Telegram)
 - [x] **Folder aggregation view** (group by `savePath`; sortable by size/count/status; the list already sorts by size/missing)
 - [ ] CSV / JSON report export
 - [ ] Packaging for the fnOS app store (checklist in `docs/DEPLOY.md`)
