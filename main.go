@@ -109,6 +109,8 @@ type config struct {
 	// rotateGrace 是旧令牌在轮换后的宽限期（默认 10 分钟），便于其它浏览器/书签过渡。
 	sessionTTL  time.Duration
 	rotateGrace time.Duration
+	// logRotateDays 是操作日志明文保留天数（默认 7，范围 1..30）；更早的按自然月压缩、总保留 30 天。
+	logRotateDays int
 }
 
 var cfg config
@@ -147,6 +149,14 @@ type missingFile struct {
 	Size int64  `json:"size"`
 }
 
+// sizeMismatchFile 是「文件存在但大小与 qBittorrent 记录不一致」的明细。
+// ExpectedSize 来自 /torrents/files，ActualSize 来自 os.Stat。
+type sizeMismatchFile struct {
+	Path         string `json:"path"`
+	ExpectedSize int64  `json:"expectedSize"`
+	ActualSize   int64  `json:"actualSize"`
+}
+
 type item struct {
 	Hash      string   `json:"hash"`
 	Name      string   `json:"name"`
@@ -163,8 +173,12 @@ type item struct {
 	MissingCount  int           `json:"missingCount"`
 	MissingBytes  int64         `json:"missingBytes"`
 	MissingFiles  []missingFile `json:"missingFiles,omitempty"`
-	Severity      string        `json:"severity"` // ok | partial | zombie | incomplete | unknown
-	ContentPath   string        `json:"contentPath"`
+	// SizeMismatchCount / SizeMismatchFiles 是附加警示：只在 progress >= 0.999 的种子上
+	// 比较「已存在文件」的 os.Stat 大小与 qbit 记录；不改变 severity 判定。
+	SizeMismatchCount int                `json:"sizeMismatchCount"`
+	SizeMismatchFiles []sizeMismatchFile `json:"sizeMismatchFiles,omitempty"`
+	Severity          string             `json:"severity"` // ok | partial | zombie | incomplete | unknown
+	ContentPath       string             `json:"contentPath"`
 }
 
 type report struct {
@@ -183,6 +197,13 @@ type report struct {
 
 // maxMissingDetail 每个种子最多回传多少条缺失文件明细，避免整季包撑爆响应
 const maxMissingDetail = 200
+
+// maxSizeMismatchDetail 每个种子最多回传多少条大小异常明细（与缺失明细一致的上限）
+const maxSizeMismatchDetail = 200
+
+// sizeCheckMinProgress 只有进度达到这个阈值的种子才比较文件大小：
+// 未下完/预分配/进度不足的文件大小本来就不对，比较只会制造误报。
+const sizeCheckMinProgress = 0.999
 
 // maxRecheckBatch 一次最多允许重新校验的种子数。
 // 重新校验要读全量数据（大包几十 GB），会和其它任务抢磁盘 IO / 带宽，
@@ -289,17 +310,18 @@ func setConn(qbitURL, user, pass, source string) {
 
 // liveConfig 是运行中配置的一次性只读快照（界面回显用，避免逐字段加锁）。
 type liveConfig struct {
-	addr        string
-	qbit        string
-	user        string
-	pass        string
-	source      string
-	pathMap     map[string]string
-	sessionTTL  time.Duration
-	rotateGrace time.Duration
-	timeout     time.Duration
-	configFile  string
-	configError string
+	addr          string
+	qbit          string
+	user          string
+	pass          string
+	source        string
+	pathMap       map[string]string
+	sessionTTL    time.Duration
+	rotateGrace   time.Duration
+	timeout       time.Duration
+	logRotateDays int
+	configFile    string
+	configError   string
 }
 
 // liveNow 取运行中配置的快照（pathMap 是副本，调用方随便用）。
@@ -311,17 +333,18 @@ func liveNow() liveConfig {
 		pm[k] = v
 	}
 	return liveConfig{
-		addr:        cfg.addr,
-		qbit:        cfg.qbit,
-		user:        cfg.user,
-		pass:        cfg.pass,
-		source:      cfg.source,
-		pathMap:     pm,
-		sessionTTL:  cfg.sessionTTL,
-		rotateGrace: cfg.rotateGrace,
-		timeout:     cfg.timeout,
-		configFile:  cfg.configFile,
-		configError: cfg.configError,
+		addr:          cfg.addr,
+		qbit:          cfg.qbit,
+		user:          cfg.user,
+		pass:          cfg.pass,
+		source:        cfg.source,
+		pathMap:       pm,
+		sessionTTL:    cfg.sessionTTL,
+		rotateGrace:   cfg.rotateGrace,
+		timeout:       cfg.timeout,
+		logRotateDays: normalizedLogRotateDays(cfg.logRotateDays),
+		configFile:    cfg.configFile,
+		configError:   cfg.configError,
 	}
 }
 
@@ -338,6 +361,7 @@ func applyLive(doc configDoc) {
 	cfg.sessionTTL = fresh.sessionTTL
 	cfg.rotateGrace = fresh.rotateGrace
 	cfg.timeout = fresh.timeout
+	cfg.logRotateDays = fresh.logRotateDays
 }
 
 // qbitTimeout 是访问 qBittorrent 的单请求超时（来自配置文件的 timeoutSeconds）。
@@ -547,11 +571,22 @@ func buildReport(ctx context.Context) *report {
 					it.DisabledCount++
 				}
 				p := filepath.Join(root, filepath.FromSlash(f.Name))
-				if _, err := os.Stat(p); err != nil {
+				fi, err := os.Stat(p)
+				if err != nil {
 					it.MissingCount++
 					it.MissingBytes += f.Size
 					if len(it.MissingFiles) < maxMissingDetail {
 						it.MissingFiles = append(it.MissingFiles, missingFile{Path: p, Size: f.Size})
+					}
+					continue
+				}
+				// 大小异常只比较「已存在」且进度已完成的种子：未下完/预分配的文件大小本来就对不上。
+				if t.Progress >= sizeCheckMinProgress && fi.Size() != f.Size {
+					it.SizeMismatchCount++
+					if len(it.SizeMismatchFiles) < maxSizeMismatchDetail {
+						it.SizeMismatchFiles = append(it.SizeMismatchFiles, sizeMismatchFile{
+							Path: p, ExpectedSize: f.Size, ActualSize: fi.Size(),
+						})
 					}
 				}
 			}
@@ -985,7 +1020,10 @@ func handleAudit(w http.ResponseWriter, r *http.Request) {
 func handleTorrentAction(w http.ResponseWriter, r *http.Request, endpoint string, form url.Values) {
 	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
 	defer cancel()
-	if err := qbitPost(ctx, endpoint, form); err != nil {
+	err := qbitPost(ctx, endpoint, form)
+	// 写操作记操作日志（成功/失败都记）；调用时缓存还在，可顺便带上种子名。
+	logTorrentAction(actionOfEndpoint(endpoint), splitHashList(form.Get("hashes")), err)
+	if err != nil {
 		writeJSON(w, 502, map[string]string{"error": err.Error()})
 		return
 	}
@@ -1072,6 +1110,7 @@ func handleFill(w http.ResponseWriter, r *http.Request) {
 	for _, h := range hashes {
 		results = append(results, fillTorrent(ctx, h))
 	}
+	logFillResults(results)
 	cacheMu.Lock()
 	cacheRep = nil // 优先级 / 状态都变了，让下一次巡检重新扫描
 	cacheMu.Unlock()
@@ -1173,6 +1212,7 @@ type configDoc struct {
 	SessionTTL     string      `json:"sessionTTL"`
 	RotateGrace    string      `json:"rotateGrace"`
 	TimeoutSeconds int         `json:"timeoutSeconds"`
+	LogRotateDays  int         `json:"logRotateDays"`
 }
 
 // configDocKeys 是配置文件认识的字段名，用来提示拼写错误（未知字段忽略但会告警）。
@@ -1185,6 +1225,7 @@ var configDocKeys = map[string]struct{}{
 	"sessionTTL":     {},
 	"rotateGrace":    {},
 	"timeoutSeconds": {},
+	"logRotateDays":  {},
 }
 
 // readConfigDoc 读配置文件：返回解析结果、未知字段列表与错误。
@@ -1231,13 +1272,14 @@ func durationFromDoc(raw string, def time.Duration, field string, problems *[]st
 func configFromDoc(doc configDoc) (config, string) {
 	problems := make([]string, 0, 4)
 	c := config{
-		addr:        defaultListenAddr(),
-		qbit:        defaultQbitURL,
-		pathMap:     map[string]string{},
-		timeout:     defaultTimeoutSeconds * time.Second,
-		sessionTTL:  defaultSessionTTL,
-		rotateGrace: defaultRotateGrace,
-		source:      "file",
+		addr:          defaultListenAddr(),
+		qbit:          defaultQbitURL,
+		pathMap:       map[string]string{},
+		timeout:       defaultTimeoutSeconds * time.Second,
+		sessionTTL:    defaultSessionTTL,
+		rotateGrace:   defaultRotateGrace,
+		logRotateDays: defaultLogRotateDays,
+		source:        "file",
 	}
 	if s := strings.TrimSpace(doc.Listen); s != "" {
 		if _, _, err := net.SplitHostPort(s); err != nil {
@@ -1274,6 +1316,15 @@ func configFromDoc(doc configDoc) (config, string) {
 			c.timeout = time.Duration(doc.TimeoutSeconds) * time.Second
 		}
 	}
+	if doc.LogRotateDays != 0 {
+		if doc.LogRotateDays < 1 || doc.LogRotateDays > maxLogRotateDays {
+			problems = append(problems, fmt.Sprintf(
+				"logRotateDays=%d 超出 1..%d，已改用默认 %d",
+				doc.LogRotateDays, maxLogRotateDays, defaultLogRotateDays))
+		} else {
+			c.logRotateDays = doc.LogRotateDays
+		}
+	}
 	return c, strings.Join(problems, "；")
 }
 
@@ -1303,6 +1354,7 @@ func (c config) docOf() configDoc {
 		SessionTTL:     c.sessionTTL.String(),
 		RotateGrace:    c.rotateGrace.String(),
 		TimeoutSeconds: int(c.timeout / time.Second),
+		LogRotateDays:  normalizedLogRotateDays(c.logRotateDays),
 	}
 }
 
@@ -1330,6 +1382,9 @@ func validateConfigDoc(doc configDoc) error {
 	}
 	if doc.TimeoutSeconds <= 0 || doc.TimeoutSeconds > maxTimeoutSeconds {
 		return fmt.Errorf("timeoutSeconds 需在 1..%d 之间", maxTimeoutSeconds)
+	}
+	if doc.LogRotateDays < 1 || doc.LogRotateDays > maxLogRotateDays {
+		return fmt.Errorf("logRotateDays 需在 1..%d 之间（默认 %d）", maxLogRotateDays, defaultLogRotateDays)
 	}
 	return nil
 }
@@ -1432,6 +1487,7 @@ type connReq struct {
 	SessionTTL     *string      `json:"sessionTTL"`
 	RotateGrace    *string      `json:"rotateGrace"`
 	TimeoutSeconds *int         `json:"timeoutSeconds"`
+	LogRotateDays  *int         `json:"logRotateDays"`
 }
 
 // qbitTouched 报告请求体里是否带上了 qBittorrent 连接相关字段。
@@ -1447,7 +1503,7 @@ func (r connReq) qbitTouched() bool {
 func (r connReq) empty() bool {
 	return r.QbitURL == nil && r.QbitUser == nil && r.QbitPass == nil && r.ClearPass == nil &&
 		r.Listen == nil && r.PathMap == nil && r.SessionTTL == nil && r.RotateGrace == nil &&
-		r.TimeoutSeconds == nil
+		r.TimeoutSeconds == nil && r.LogRotateDays == nil
 }
 
 // writeConfigFile 原子写配置文件：<path>.tmp → rename，权限固定 0600
@@ -1873,6 +1929,7 @@ type connView struct {
 	SessionTTL     string            `json:"sessionTTL"`
 	RotateGrace    string            `json:"rotateGrace"`
 	TimeoutSeconds int               `json:"timeoutSeconds"`
+	LogRotateDays  int               `json:"logRotateDays"`
 	AuthMode       string            `json:"authMode"`
 	TokenEnabled   bool              `json:"tokenEnabled"`
 	ConfigError    string            `json:"configError"`
@@ -1907,6 +1964,7 @@ func handleConfigGet(w http.ResponseWriter, r *http.Request) {
 		SessionTTL:     live.sessionTTL.String(),
 		RotateGrace:    live.rotateGrace.String(),
 		TimeoutSeconds: int(live.timeout / time.Second),
+		LogRotateDays:  live.logRotateDays,
 		AuthMode:       authModeOf(live.user),
 		TokenEnabled:   currentToken() != "",
 		ConfigError:    live.configError,
@@ -1995,14 +2053,15 @@ func handleConfigSave(w http.ResponseWriter, r *http.Request) {
 	// 以运行中的配置为底稿，只覆盖请求带过来的字段：
 	// 没出现的字段 = 保持原值（不是清空），旧的整表单提交也照样工作。
 	doc := config{
-		addr:        live.addr,
-		qbit:        live.qbit,
-		user:        live.user,
-		pass:        live.pass,
-		pathMap:     live.pathMap,
-		sessionTTL:  live.sessionTTL,
-		rotateGrace: live.rotateGrace,
-		timeout:     live.timeout,
+		addr:          live.addr,
+		qbit:          live.qbit,
+		user:          live.user,
+		pass:          live.pass,
+		pathMap:       live.pathMap,
+		sessionTTL:    live.sessionTTL,
+		rotateGrace:   live.rotateGrace,
+		timeout:       live.timeout,
+		logRotateDays: live.logRotateDays,
 	}.docOf()
 	if req.QbitURL != nil {
 		rawURL, err := normalizeQbitURL(*req.QbitURL)
@@ -2040,6 +2099,9 @@ func handleConfigSave(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.TimeoutSeconds != nil {
 		doc.TimeoutSeconds = *req.TimeoutSeconds
+	}
+	if req.LogRotateDays != nil {
+		doc.LogRotateDays = *req.LogRotateDays
 	}
 	// 界面提交的值要严格校验：写错就当场报错，绝不悄悄退回默认值。
 	if err := validateConfigDoc(doc); err != nil {
@@ -2357,6 +2419,9 @@ func newMux() *http.ServeMux {
 
 	mux.HandleFunc("/api/audit", authOnly(handleAudit))
 
+	// 操作日志下载：只读接口（GET），鉴权语义与其它 API 相同；只打包 logs/ 下近 30 天的文件。
+	mux.HandleFunc("/api/logs/download", authOnly(handleLogsDownload))
+
 	// 连接信息：查看（GET）/ 保存并立即生效（POST，写操作要 CSRF 头）
 	mux.HandleFunc("/api/config", func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
@@ -2491,6 +2556,10 @@ func main() {
 	// 配置的唯一来源：这个文件。读不到/写错都不阻断启动，问题会进 configError。
 	loadConfig(configFile)
 
+	// 操作日志：启动时做一次轮换（目录不可写只警告），之后每小时一次；写日志时也会顺手幂等检查。
+	initActionLogs()
+	startActionLogRotator()
+
 	// 令牌只有一个来源：<配置文件同目录>/token（不存在则生成并落盘）。
 	cfg.token, cfg.tokenSource = resolveToken(configFile)
 	if tokenSourceKind(cfg.tokenSource) == "file" {
@@ -2504,10 +2573,10 @@ func main() {
 		log.Printf("警告：配置文件里填了 qbitUser 但 qbitPass 为空，登录会失败")
 	}
 	// 只打印来源与关键参数，不打印密码
-	log.Printf("qbitfm %s（commit %s）启动：config=%s listen=%s qbit=%s token=%s qbit-auth=%s pathmap=%v session-ttl=%s rotate-grace=%s timeout=%s",
+	log.Printf("qbitfm %s（commit %s）启动：config=%s listen=%s qbit=%s token=%s qbit-auth=%s pathmap=%v session-ttl=%s rotate-grace=%s timeout=%s log-rotate=%dd",
 		version, commit, configFile, cfg.addr, cfg.qbit, tokenSourceKind(cfg.tokenSource),
 		map[bool]string{true: "账号密码", false: "IP 白名单"}[cfg.user != ""],
-		cfg.pathMap, sessionTTLOf(), rotateGraceOf(), qbitTimeout())
+		cfg.pathMap, sessionTTLOf(), rotateGraceOf(), qbitTimeout(), logRotateDaysNow())
 	// 自动生成的令牌要打得显眼：这正是「上架后用户怎么进来」的唯一入口。
 	switch {
 	case strings.HasPrefix(cfg.tokenSource, "generated:"):

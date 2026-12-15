@@ -216,7 +216,7 @@ docker compose restart qbitfm     # 改文件后重启容器生效；在界面�
 
 ## 用界面改连接信息（v0.4.0+）
 
-页面顶栏「设置」里可以直接看 / 测 / 改 qBittorrent 地址、用户名、密码，以及 `listen` / `pathMap` / `sessionTTL` / `rotateGrace` / `timeoutSeconds`。**保存就是写回配置文件本身**：除 `listen` 外全部立即生效。
+页面顶栏「设置」里可以直接看 / 测 / 改 qBittorrent 地址、用户名、密码，以及 `listen` / `pathMap` / `sessionTTL` / `rotateGrace` / `timeoutSeconds` / `logRotateDays`。**保存就是写回配置文件本身**：除 `listen` 外全部立即生效。
 
 前提只有一个：**给容器挂一个可写的 `/config` 目录**（根文件系统是 `read_only: true`，不挂就没有可写的地方）：
 
@@ -337,6 +337,10 @@ docker inspect qbitfm --format 'net={{.HostConfig.NetworkMode}} ro={{.HostConfig
 - 若 partial/zombie 覆盖了全部种子 → **路径没对上**，别急着信结果，先查配置文件的 `pathMap`
 - 若 error 提示登录失败 → 看「qBittorrent 鉴权」小节；注意 **qBittorrent 5.x 登录成功返回 204**（本工具 0.3.1 起已适配）
 - 页面能打开但接口 403 → 没带 ?token=，或反代吞了参数
+
+### 操作日志
+
+写操作（删除 / 校验 / 补齐 / 暂停 / 继续）会按天写入 `<配置目录>/logs/actions-YYYY-MM-DD.jsonl`（如 Docker 下为 `/config/logs/`）。明文超过 `logRotateDays`（默认 7）天会按自然月压缩进 `logs/archive/actions-YYYY-MM.zip` 并删除明文，总保留 30 天。页面不展示日志条目；「设置 → 操作日志 → 下载近 30 天操作日志」可下载合并 zip。日志不含令牌、qbit 密码与 Cookie；`/config` 不可写时只是不记录日志，不影响主功能。
 
 ## 日常运维
 

@@ -276,7 +276,7 @@ go run . -config /tmp/qbitfm-dev.json
 ### 配置文件（唯一来源）
 
 ```json
-{ "listen": "0.0.0.0:18099", "qbitUrl": "http://127.0.0.1:10001", "qbitUser": "", "qbitPass": "", "pathMap": {"/vol2/1000/qbit": "/data/qbit"}, "sessionTTL": "168h", "rotateGrace": "10m", "timeoutSeconds": 30 }
+{ "listen": "0.0.0.0:18099", "qbitUrl": "http://127.0.0.1:10001", "qbitUser": "", "qbitPass": "", "pathMap": {"/vol2/1000/qbit": "/data/qbit"}, "sessionTTL": "168h", "rotateGrace": "10m", "timeoutSeconds": 30, "logRotateDays": 7 }
 ```
 
 | 字段 | 默认值 | 说明 |
@@ -289,6 +289,7 @@ go run . -config /tmp/qbitfm-dev.json
 | `sessionTTL` | `168h` | 会话 Cookie 有效期 |
 | `rotateGrace` | `10m` | 旧令牌轮换后的宽限期 |
 | `timeoutSeconds` | `30` | 访问 qBittorrent 的单请求超时 |
+| `logRotateDays` | `7` | 操作日志明文保留天数（1–30）；更早的按自然月压缩进 `logs/archive/actions-YYYY-MM.zip`，总保留 30 天 |
 
 - 全部字段可省略；省略即用内置默认值。
 - 首次启动若文件不存在，**程序会自动创建一份带默认值的配置文件**（权限 `0600`），qbit 连接随后就写在里面。
@@ -359,7 +360,7 @@ go run . -config /tmp/qbitfm-dev.json
 
 ![连接设置](docs/images/config-ui.png)
 
-- 能改：`qbitUrl` / `qbitUser` / `qbitPass`（勾「清空密码并改用 IP 白名单」可切回免登录模式）、`listen`、`pathMap`、`sessionTTL`、`rotateGrace`、`timeoutSeconds`
+- 能改：`qbitUrl` / `qbitUser` / `qbitPass`（勾「清空密码并改用 IP 白名单」可切回免登录模式）、`listen`、`pathMap`、`sessionTTL`、`rotateGrace`、`timeoutSeconds`、`logRotateDays`
 - 只读展示：配置文件路径、访问令牌是否启用、令牌来源
 - 「测试连接」只试不存，会回显 qBittorrent 版本与种子数；「保存」写盘后**立即生效**（`pathMap`/`TTL`/`超时`/`qbit` 都即时生效）并自动重扫一次
 - **`listen` 是唯一的例外**：保存后提示「重启进程后生效」，程序不会偷偷重启自己
@@ -392,7 +393,8 @@ go run . -config /tmp/qbitfm-dev.json
 | POST | `/api/torrents/recheck` | **强制校验**：只校验、不发 start，form 参数 `hashes=…`，一次最多 3 个 |
 | GET | `/api/config` | 查看配置文件内容（listen / qbit 地址 / 用户名 / 是否已设密码 / pathMap / TTL / 超时 / 能否保存 / configError），不回显密码 |
 | POST | `/api/config/test` | 只测试连接，JSON 体 `{qbitUrl,qbitUser,qbitPass}`；失败也返回 200 + 可读原因 |
-| POST | `/api/config` | 保存到配置文件并立即生效（可带 `listen`/`pathMap`/`sessionTTL`/`rotateGrace`/`timeoutSeconds`/`clearPass`）；非法值 400、目录不可写 409 |
+| POST | `/api/config` | 保存到配置文件并立即生效（可带 `listen`/`pathMap`/`sessionTTL`/`rotateGrace`/`timeoutSeconds`/`logRotateDays`/`clearPass`）；非法值 400、目录不可写 409 |
+| GET | `/api/logs/download` | 下载近 30 天操作日志（明文 + 压缩归档合并 zip，`qbitfm-logs-YYYYMMDD.zip`）；需要鉴权 |
 
 ```bash
 # CLI/脚本用 X-Token 头（地址栏的 ?token= 只用于浏览器一次性引导）
@@ -423,6 +425,29 @@ docker exec qbitfm /qbitfm -print-token      # Docker（容器名按实际替换
 ---
 
 ## 常见问题
+
+**Q：所有种子都显示「整包缺失 / 缺失」，是不是磁盘出问题了？**
+
+九成不是磁盘问题，而是**容器挂载路径与 qBittorrent 报告的 `save_path` 不一致**：qbit 说文件在 `/vol2/1000/qbit/...`，qbitfm 容器里在同一个绝对路径却看不到文件，于是全部判成缺失。
+
+- 最省事的做法是**挂父目录**，不要只挂单个下载目录（qbit 里有几个保存目录都能一次覆盖）：
+
+  ```yaml
+  volumes:
+    - /vol2:/vol2:ro      # 推荐：qbit 报什么绝对路径，容器里都对得上
+    - ./config:/config
+  ```
+
+- 如果容器里确实要换成别的路径（例如只挂到 `/data/qbit`），用 `pathMap` 做前缀映射：
+
+  ```json
+  { "pathMap": {"/vol2/1000/qbit": "/data/qbit"} }
+  ```
+
+  映射只改前缀：`/vol2/1000/qbit/电影/x.mkv` → `/data/qbit/电影/x.mkv`。界面「设置 → 路径映射」也能改（每行一个 `from=to`）。
+
+- 验证：展开任意一行看「保存于」路径，或 `docker exec qbitfm ls "<save_path>"`；路径对得上还有缺失，再继续看下面一条排查。
+- 详细说明见 [快速开始 · 方式一：Docker Compose](#方式一docker-compose推荐)、[配置 · 配置文件](#配置文件唯一来源) 与 [docs/DEPLOY.md](docs/DEPLOY.md)（「方案 A：Docker Compose」「排障清单」章节）。
 
 **Q：为什么全部种子都显示「整包缺失」？**
 
@@ -517,6 +542,7 @@ qBittorrent 多数写接口只接受 `application/x-www-form-urlencoded`，传 J
 ```
 .
 ├── main.go                 # 服务端：qbit API 客户端 + 巡检 + 轻量 HTTP 路由
+├── logstore.go             # 操作日志：JSONL 写入 / 按月压缩 / 30 天保留 / 下载打包
 ├── ui.html                 # 单页前端（内嵌进二进制）
 ├── mock/qbit_mock.py       # 本地开发用的假 qBittorrent API
 ├── Dockerfile              # 多阶段构建（从源码编译）
@@ -536,7 +562,7 @@ qBittorrent 多数写接口只接受 `application/x-www-form-urlencoded`，传 J
 
 - [x] **补齐 / 重新校验按钮**（v0.2.0 已实施）
 - [x] **完整补齐（会真的开始下载）+ 强制校验（只校验不下载）**（v0.5.0 已实施）
-- [ ] 按目录聚合视图、按体积排序
+- [x] **按目录聚合视图**（按 `savePath` 聚合，可按体积/数量/各状态排序；列表已有按体积/缺失排序）
 - [ ] 导出 CSV / JSON 报告
 - [ ] 发布到飞牛应用商店（准备清单见 `docs/DEPLOY.md`）
 

@@ -191,7 +191,8 @@ go run . -config /tmp/qbitfm-dev.json
   "pathMap": {"/vol2/1000/qbit": "/data/qbit"},
   "sessionTTL": "168h",
   "rotateGrace": "10m",
-  "timeoutSeconds": 30
+  "timeoutSeconds": 30,
+  "logRotateDays": 7
 }
 ```
 
@@ -205,6 +206,7 @@ go run . -config /tmp/qbitfm-dev.json
 | `sessionTTL` | `168h` | Browser session cookie lifetime |
 | `rotateGrace` | `10m` | How long the previous token keeps working after a rotation |
 | `timeoutSeconds` | `30` | Per-request timeout when talking to qBittorrent |
+| `logRotateDays` | `7` | Plain action-log retention in days (1–30); older days are zipped per month into `logs/archive/actions-YYYY-MM.zip`, total retention 30 days |
 
 Everything is optional; on first start a config file with defaults is **created for you** (mode 0600). A broken config file never blocks startup: the service comes up with defaults and reports the reason in the log and in the UI (`configError`).
 
@@ -250,6 +252,7 @@ If `qbitUser` is set but `qbitPass` is empty, a warning is logged at startup.
 | POST | `/api/torrents/pause` | Pause torrents; form field `hashes=…` |
 | POST | `/api/torrents/resume` | Resume torrents; form field `hashes=…` |
 | POST | `/api/torrents/recheck` | Recheck (refill); form field `hashes=…`, max 3 per request, never auto-resumes |
+| GET | `/api/logs/download` | Download the last 30 days of action logs (plaintext + monthly archives as one zip, `qbitfm-logs-YYYYMMDD.zip`); auth required |
 
 ```bash
 # CLI/scripts use the X-Token header (?token= in the URL is only for the one-time browser bootstrap)
@@ -285,7 +288,30 @@ Found a vulnerability? Please follow [SECURITY.md](SECURITY.md) — do **not** o
 
 ## FAQ
 
-**Q: Every torrent shows as "fully missing (zombie)".**
+**Q: Every torrent shows as "fully missing (zombie)" / missing — is my disk broken?**
+
+Nine times out of ten it is **not** the disk: the container mount path does not match the `save_path` reported by qBittorrent. qBittorrent says files live at `/vol2/1000/qbit/...`, but qbitfm cannot see them at the same absolute path inside the container, so everything is flagged as missing.
+
+- The easiest fix is to **mount the parent directory** instead of a single download folder (covers every download directory qBittorrent uses):
+
+  ```yaml
+  volumes:
+    - /vol2:/vol2:ro      # recommended: every absolute path reported by qBittorrent lines up
+    - ./config:/config
+  ```
+
+- If the container really must use a different path (e.g. mounting only to `/data/qbit`), translate it with `pathMap`:
+
+  ```json
+  { "pathMap": {"/vol2/1000/qbit": "/data/qbit"} }
+  ```
+
+  Only the prefix is translated: `/vol2/1000/qbit/Movies/x.mkv` → `/data/qbit/Movies/x.mkv`. You can also edit it in Settings → Path map (one `from=to` per line).
+
+- Verify: expand any row to see the "saved at" path, or run `docker exec qbitfm ls "<save_path>"`. If the path lines up and files are still missing, follow the troubleshooting list below.
+- See [Quick start · Docker Compose](#option-1-docker-compose-recommended), [Configuration · Config file](#config-file) and [docs/DEPLOY.md](docs/DEPLOY.md).
+
+**Q: Every torrent shows as "fully missing (zombie)" (detailed checks).**
 The paths do not line up. Check that `ls <save_path>` inside the container has content and matches qBittorrent's save path exactly; if not, use `pathMap` in the config file.
 
 **Q: Why do qBittorrent write endpoints return 400?**
@@ -313,7 +339,7 @@ Roughly 10 MB (static binary + `ca-certificates`/`tzdata` in an Alpine base).
 - [x] Recheck / refill button (v0.2.0)
 - [x] Username/password login for qBittorrent WebUI (`qbitUser`/`qbitPass` in the config file)
 - [ ] Scheduled daily audit + notifications (webhook / Telegram)
-- [ ] Category aggregation view, sorting by size
+- [x] **Folder aggregation view** (group by `savePath`; sortable by size/count/status; the list already sorts by size/missing)
 - [ ] CSV / JSON report export
 - [ ] Packaging for the fnOS app store (checklist in `docs/DEPLOY.md`)
 

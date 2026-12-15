@@ -63,6 +63,7 @@ HTTP 状态码 `403`。
       "missingFiles": [
         { "path": "/vol2/1000/qbit/9kg/日本/HND-780-UC-LTX/x.mp4", "size": 5990000000 }
       ],
+      "sizeMismatchCount": 0,
       "severity": "zombie",
       "contentPath": "/vol2/1000/qbit/9kg/日本/HND-780-UC-LTX/x.mp4"
     }
@@ -78,6 +79,7 @@ HTTP 状态码 `403`。
 | `severity` | `ok` / `partial` / `zombie` / `incomplete` / `unknown`（判定口径见 [ARCHITECTURE.md](ARCHITECTURE.md#5-分类口径)） |
 | `disabledCount` | 该种子 `priority == 0`（qBittorrent 里被设为「不下载」）的文件数；这类文件重新校验也补不回来，`POST /api/torrents/fill` 会先把它们恢复成 1 |
 | `missingFiles` | 最多 200 条；`missingCount` 是真实缺失数量 |
+| `sizeMismatchCount` / `sizeMismatchFiles` | 附加警示：只在 `progress >= 0.999` 且文件**存在**时比较 `os.Stat` 大小与 qbit 记录，不一致计入；最多 200 条，含 `path` / `expectedSize` / `actualSize`。不改变 `severity` 判定 |
 | `error` | 非空表示整体失败（例如连不上 qbit），此时 `items` 为空 |
 
 ---
@@ -207,7 +209,8 @@ curl -X POST 'http://127.0.0.1:18099/api/torrents/fill?token=xxx' \
   "pathMap": {"/vol2/1000/qbit": "/data/qbit"},
   "sessionTTL": "168h",
   "rotateGrace": "10m",
-  "timeoutSeconds": 30
+  "timeoutSeconds": 30,
+  "logRotateDays": 7
 }
 ```
 
@@ -233,6 +236,7 @@ curl -X POST 'http://127.0.0.1:18099/api/torrents/fill?token=xxx' \
   "sessionTTL": "168h0m0s",
   "rotateGrace": "10m0s",
   "timeoutSeconds": 30,
+  "logRotateDays": 7,
   "authMode": "account",
   "tokenEnabled": true,
   "configError": "",
@@ -244,7 +248,7 @@ curl -X POST 'http://127.0.0.1:18099/api/torrents/fill?token=xxx' \
 |---|---|
 | `source` | 恒为 `file`（配置文件）。环境变量来源已移除，这个字段只为兼容保留 |
 | `canWrite` | 配置目录是否真的可写（`read_only: true` 容器没挂 `/config` 时为 `false`） |
-| `listen` / `pathMap` / `sessionTTL` / `rotateGrace` / `timeoutSeconds` | 配置文件里对应字段的当前生效值 |
+| `listen` / `pathMap` / `sessionTTL` / `rotateGrace` / `timeoutSeconds` / `logRotateDays` | 配置文件里对应字段的当前生效值；`logRotateDays` 默认 7，范围 1..30 |
 | `hasPass` | 是否已设置密码（密码本身不返回） |
 | `authMode` | `account`（账号密码登录）或 `whitelist`（IP 白名单免登录） |
 | `tokenEnabled` | 是否启用了访问令牌（令牌来自令牌文件，不在这里改） |
@@ -316,7 +320,7 @@ curl -X POST 'http://127.0.0.1:18099/api/torrents/fill?token=xxx' \
 请求体与 `/api/config/test` 相同，另支持 `"clearPass": true`。
 **所有字段都是可选的（部分更新）**：没出现的字段保持当前值，不会被清空——
 
-- 只发 `listen` / `pathMap` / `sessionTTL` / `rotateGrace` / `timeoutSeconds`：只改服务设置，qbit 三项与令牌相关状态原样不动
+- 只发 `listen` / `pathMap` / `sessionTTL` / `rotateGrace` / `timeoutSeconds` / `logRotateDays`：只改服务设置，qbit 三项与令牌相关状态原样不动
 - 只发 `qbitUrl` / `qbitUser` / `qbitPass` / `clearPass`：只改连接信息，服务设置原样不动；`qbitPass` 传空串 = 不修改；`clearPass:true` = 用户名密码一起清空（切回 IP 白名单）
 - 一个字段都没有（`{}` 或全是 `null`）→ 400 `{"error":"没有需要保存的字段"}`
 
@@ -329,7 +333,7 @@ curl -X POST 'http://127.0.0.1:18099/api/torrents/fill?token=xxx' \
 
 `pathMap` 支持对象或 `["/a=/b"]` 写法。这些字段写进同一个配置文件：
 
-- `pathMap` / `sessionTTL` / `rotateGrace` / `timeoutSeconds` / qbit 连接 —— **立即生效**
+- `pathMap` / `sessionTTL` / `rotateGrace` / `timeoutSeconds` / `logRotateDays` / qbit 连接 —— **立即生效**
 - `listen` —— 写进文件，但**需要重启进程**才生效；此时响应 `restartRequired=true`（程序不会自己重启）
 
 | 情况 | 状态码 | Body |
@@ -349,3 +353,26 @@ curl -X POST 'http://127.0.0.1:18099/api/torrents/fill?token=xxx' \
 - **只有请求带上了 qbit 连接字段才会跑连通性测试**：只改服务设置时响应里的 `test` 是 `null`，保存也不会被 qBittorrent 连不上拖住
 - **只有连接信息真的变了才清登录态**（换掉 Cookie Jar 并置 `loggedIn=false`），下一次请求用新账号重新登录；只改服务设置不影响正在用的 qbit 会话
 - 保存成功后 `/api/audit` 的 60 秒缓存立即失效，下一次巡检即按新配置执行
+
+---
+
+## GET /api/logs/download
+
+下载**近 30 天**的操作日志：把 `<配置目录>/logs/` 下近 30 天的明文 `actions-YYYY-MM-DD.jsonl` 与 `logs/archive/actions-YYYY-MM.zip` 中近 30 天的条目合并成一个 zip 返回。需要鉴权（未鉴权 403 `{"error":"token 无效"}`，同现有 API）；非 GET/HEAD 返回 405。
+
+- 响应：`Content-Type: application/zip`，`Content-Disposition: attachment; filename="qbitfm-logs-YYYYMMDD.zip"`
+- zip 内明文在根路径（`actions-YYYY-MM-DD.jsonl`），来自归档的条目带 `archive/` 前缀，保留原文件名
+- 只按严格文件名规则挑选，不读取日志目录外的任何文件（无路径穿越面）；超过 30 天的明文/归档条目不会被打包
+
+### 操作日志
+
+所有写操作（`delete` / `recheck` / `fill` / `pause` / `resume`）会追加一条 JSONL（一行一个种子）：
+
+```json
+{"time":"2026-12-15T18:30:00+08:00","action":"delete","hash":"910070a3...","name":"HND-780-UC-LTX","ok":true}
+```
+
+- 失败时带 `"ok":false` 与脱敏后的 `error` 摘要
+- 不记录读请求（登录、查询、巡检），**不记录令牌、qbit 密码、Cookie**
+- 明文按天写入 `logs/actions-YYYY-MM-DD.jsonl`；超过 `logRotateDays`（默认 7）天后按自然月合并进 `logs/archive/actions-YYYY-MM.zip` 并删除明文；总保留 30 天
+- 轮换时机：启动时、每小时一次、写日志时顺手幂等检查；日志目录不可写只影响日志本身，不影响主功能

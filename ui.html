@@ -164,6 +164,22 @@
   .b-incomplete{background:var(--bd-incomplete-bg);color:var(--bd-incomplete-fg);border-color:var(--bd-incomplete-bd)}
   .b-checking{background:var(--bd-checking-bg);color:var(--bd-checking-fg);border-color:var(--bd-checking-bd)}
   .b-disabled{background:var(--bd-disabled-bg);color:var(--bd-disabled-fg);border-color:var(--bd-disabled-bd)}
+  /* 大小异常徽标：琥珀色（沿用禁用/警告色），可点击展开明细 */
+  .badge.b-size{background:var(--bd-disabled-bg);color:var(--bd-disabled-fg);border-color:var(--bd-disabled-bd);cursor:pointer;font-family:inherit;line-height:1.5}
+  .badge.b-size:hover{filter:brightness(1.08)}
+  /* 按目录聚合面板：桌面/窄屏都用横向滚动兜底，行可点击筛选 */
+  .dirchip{display:inline-flex;align-items:center;gap:4px;max-width:min(460px,62vw);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:5px 10px;border:1px solid var(--accent);border-radius:999px;font-size:12px;color:var(--fg);background:var(--chip-on-bg);cursor:pointer}
+  .mini.on{color:var(--fg);border-color:var(--accent);background:var(--chip-on-bg)}
+  .dirwrap{overflow:auto;max-height:42vh;background:var(--card);border:1px solid var(--line);border-radius:10px;margin:0 0 12px}
+  .dirtbl{min-width:760px}
+  .dirtbl td{padding:7px 10px}
+  .dirrow{cursor:pointer}
+  .dirrow:hover td{background:var(--chip-on-bg)}
+  .dpath{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;word-break:break-all;white-space:normal}
+  .dnum{text-align:right;font-variant-numeric:tabular-nums}
+  .c-ok{color:var(--ok)} .c-warn{color:var(--warn)} .c-bad{color:var(--bad)} .c-inc{color:var(--incomplete)}
+  .dlbtn{display:inline-block;background:var(--btn-bg);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:7px 12px;font-size:13px;text-decoration:none;cursor:pointer}
+  .dlbtn:hover{border-color:var(--btn-bd-h);background:var(--btn-bg-h)}
   .name{min-width:240px;max-width:560px;word-break:break-word}
   .name .mono{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:600px}
   .mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;color:var(--dim)}
@@ -258,6 +274,7 @@
   .foot-links a:hover,.foot-links a:focus-visible{color:var(--accent);border-bottom-color:var(--accent);outline:none}
   .foot-links .sep{opacity:.45}
   @media (max-width:520px){ :root{--foot-h:66px} .foot{justify-content:flex-start;gap:6px;padding:9px 22px}
+    .dirtbl{min-width:640px} .dirwrap{max-height:50vh}
     /* 窄屏筛选条会挤成一堆：分类/标签下拉改成底部弹层（整宽），筛选条本身继续换行 */
     .ddpanel{position:fixed;left:0;right:0;bottom:0;top:auto;width:auto;max-height:65vh;border-radius:14px 14px 0 0;padding:12px 14px 18px;box-shadow:0 -10px 30px rgba(0,0,0,.4)}
     .ddopt{padding:9px 6px;font-size:13px}
@@ -327,8 +344,25 @@
       </div>
     </div>
     <button type="button" class="mini" id="clearFilters" disabled title="清空分类/标签筛选（并清掉本地保存的筛选条件）" data-i18n-title="clearFiltersTitle" data-i18n="clearFilters">清空筛选</button>
+    <button type="button" class="mini" id="dirToggle" title="按保存目录聚合查看" data-i18n-title="dirToggleTitle" data-i18n="dirToggle">按目录聚合</button>
+    <span class="dirchip" id="dirChip" hidden></span>
     <span class="spacer"></span>
     <button class="danger" id="bulkDelete" data-i18n="bulkDelete">删除全部僵尸种子</button>
+  </div>
+  <div id="dirPanel" class="dirwrap" hidden>
+    <table id="dirTbl" class="dirtbl">
+      <thead><tr>
+        <th class="sortable" data-dsort="dir" aria-sort="none" tabindex="0"><span class="lbl" data-i18n="colDir">目录</span><span class="sort-ind" aria-hidden="true"></span></th>
+        <th class="sortable" data-dsort="count" aria-sort="none" tabindex="0"><span class="lbl" data-i18n="colTCount">种子数</span><span class="sort-ind" aria-hidden="true"></span></th>
+        <th class="sortable" data-dsort="size" aria-sort="none" tabindex="0"><span class="lbl" data-i18n="colTSize">总体积</span><span class="sort-ind" aria-hidden="true"></span></th>
+        <th class="sortable" data-dsort="ok" aria-sort="none" tabindex="0"><span class="lbl" data-i18n="colTOk">完好</span><span class="sort-ind" aria-hidden="true"></span></th>
+        <th class="sortable" data-dsort="partial" aria-sort="none" tabindex="0"><span class="lbl" data-i18n="colTPartial">部分缺失</span><span class="sort-ind" aria-hidden="true"></span></th>
+        <th class="sortable" data-dsort="zombie" aria-sort="none" tabindex="0"><span class="lbl" data-i18n="colTZombie">整包缺失</span><span class="sort-ind" aria-hidden="true"></span></th>
+        <th class="sortable" data-dsort="incomplete" aria-sort="none" tabindex="0"><span class="lbl" data-i18n="colTIncomplete">未下完</span><span class="sort-ind" aria-hidden="true"></span></th>
+        <th class="sortable" data-dsort="miss" aria-sort="none" tabindex="0"><span class="lbl" data-i18n="colTMiss">缺失体积</span><span class="sort-ind" aria-hidden="true"></span></th>
+      </tr></thead>
+      <tbody id="dirRows"></tbody>
+    </table>
   </div>
   <div class="tablewrap" id="tableWrap">
   <table id="tbl">
@@ -400,10 +434,10 @@
       <div class="ro" id="cfgErr"></div>
       <div class="ro" id="cfgRO"></div>
 
-      <!-- ① 服务设置：只保存这 5 个字段 -->
+      <!-- ① 服务设置：只保存这 6 个字段 -->
       <section class="cfgsec" id="secService">
         <h4 data-i18n="cfgSecService">服务设置</h4>
-        <div class="secHint" data-i18n="cfgSecServiceHint">监听地址、路径映射与会话参数。这一组的按钮只保存这 5 个字段，不碰连接信息。</div>
+        <div class="secHint" data-i18n="cfgSecServiceHint">监听地址、路径映射、会话参数与操作日志保留天数。这一组的按钮只保存这 6 个字段，不碰连接信息。</div>
         <div class="field">
           <label for="cfgListen" data-i18n="cfgListenLabel">监听地址（改完需要重启进程才生效）</label>
           <input id="cfgListen" type="text" placeholder="0.0.0.0:18099" autocomplete="off" spellcheck="false">
@@ -423,6 +457,10 @@
         <div class="field">
           <label for="cfgTimeout" data-i18n="cfgTimeoutLabel">访问 qBittorrent 超时（秒）</label>
           <input id="cfgTimeout" type="number" min="1" max="3600" placeholder="30" autocomplete="off">
+        </div>
+        <div class="field">
+          <label for="cfgLogDays" data-i18n="cfgLogRotateLabel">操作日志明文保留天数（1–30，默认 7；更早的按自然月压缩为 zip，总保留 30 天）</label>
+          <input id="cfgLogDays" type="number" min="1" max="30" placeholder="7" autocomplete="off">
         </div>
         <div class="secActions">
           <button id="svcSave" class="primary" data-i18n="svcSave">保存服务设置</button>
@@ -484,6 +522,12 @@
           </div>
         </div>
         <div class="ro" id="rotRO"></div>
+      </section>
+      <!-- ④ 操作日志：页面不展示日志条目，只提供近 30 天下载入口 -->
+      <section class="cfgsec" id="secLogs">
+        <h4 data-i18n="cfgSecLogs">操作日志</h4>
+        <div class="secHint" data-i18n="cfgSecLogsHint">页面不展示日志内容；可下载近 30 天的明文日志与压缩归档（合并 zip）。只记录写操作（删除/校验/补齐/暂停/继续），不含令牌、密码与 Cookie。</div>
+        <a id="logDownload" class="dlbtn" href="/api/logs/download" download data-i18n="logDownload">下载近 30 天操作日志</a>
       </section>
     </div>
     <div class="mActions">
@@ -649,7 +693,7 @@ const I18N = {
     logoutTitle: '退出登录（清除本浏览器的会话）',
     cfgTitle: '设置',
     cfgSecService: '服务设置',
-    cfgSecServiceHint: '监听地址、路径映射与会话参数。这一组的按钮只保存这 5 个字段，不碰连接信息。',
+    cfgSecServiceHint: '监听地址、路径映射、会话参数与操作日志保留天数。这一组的按钮只保存这 6 个字段，不碰连接信息。',
     cfgSecQbit: 'qBittorrent 连接',
     cfgSecQbitHint: '密码留空表示不修改；勾选下面那项会清空账号密码并切回 IP 白名单。',
     cfgSecToken: '访问令牌',
@@ -716,7 +760,24 @@ const I18N = {
     cfgSaving: '保存中…',
     cfgSaved: '配置已保存并生效（{v} · 种子 {n} 个）',
     cfgSavedTestFail: '配置已保存，但连接测试失败：{msg}',
-    cfgSaveFail: '保存失败：{msg}'
+    cfgSaveFail: '保存失败：{msg}',
+    cfgLogRotateLabel: '操作日志明文保留天数（1–30，默认 7；更早的按自然月压缩为 zip，总保留 30 天）',
+    cfgNeedLogDays: '日志保留天数需在 1..30 之间',
+    cfgSecLogs: '操作日志',
+    cfgSecLogsHint: '页面不展示日志内容；可下载近 30 天的明文日志与压缩归档（合并 zip）。只记录写操作（删除/校验/补齐/暂停/继续），不含令牌、密码与 Cookie。',
+    logDownload: '下载近 30 天操作日志',
+    dirToggle: '按目录聚合',
+    dirToggleTitle: '按保存目录聚合查看：目录、种子数、总体积、各状态数量与缺失体积',
+    colDir: '目录', colTCount: '种子数', colTSize: '总体积', colTOk: '完好', colTPartial: '部分缺失', colTZombie: '整包缺失', colTIncomplete: '未下完', colTMiss: '缺失体积',
+    dirEmpty: '没有可聚合的目录',
+    dirChipTitle: '点击清除目录筛选',
+    dirChipText: '目录：{dir}',
+    dirRowTitle: '点击只显示该目录的种子',
+    subDir: ' · 目录 {dir}',
+    badgeSize: '大小异常 {n}',
+    badgeSizeTitle: '已下完但磁盘文件大小与 qBittorrent 记录不一致（点击展开明细）',
+    sizeMismatchHead: '大小异常（{n} 个，期望 / 实际）：',
+    sizeExpectedActual: '期望 {exp} · 实际 {act}'
   },
   en: {
     footRepo: 'GitHub',
@@ -850,7 +911,7 @@ const I18N = {
     logoutTitle: 'Sign out (clears this browser session)',
     cfgTitle: 'Settings',
     cfgSecService: 'Service',
-    cfgSecServiceHint: 'Listener, path mapping and session timings. This button saves only these five fields.',
+    cfgSecServiceHint: 'Listener, path mapping, session timings and action-log retention. This button saves only these six fields.',
     cfgSecQbit: 'qBittorrent connection',
     cfgSecQbitHint: 'Leave the password blank to keep it; ticking the option below clears the credentials and falls back to the IP whitelist.',
     cfgSecToken: 'Access token',
@@ -917,7 +978,24 @@ const I18N = {
     cfgSaving: 'Saving…',
     cfgSaved: 'Configuration saved and applied ({v} · {n} torrents)',
     cfgSavedTestFail: 'Configuration saved, but the connection test failed: {msg}',
-    cfgSaveFail: 'Save failed: {msg}'
+    cfgSaveFail: 'Save failed: {msg}',
+    cfgLogRotateLabel: 'Plain action-log retention days (1–30, default 7; older days are zipped by month, total kept 30 days)',
+    cfgNeedLogDays: 'Log retention days must be between 1 and 30',
+    cfgSecLogs: 'Action log',
+    cfgSecLogsHint: 'Log entries are not shown in the page. Download the last 30 days (plaintext + monthly archives) as one zip. Only write actions (delete/recheck/fill/pause/resume) are logged; no tokens, passwords or cookies.',
+    logDownload: 'Download last 30 days of action logs',
+    dirToggle: 'Group by folder',
+    dirToggleTitle: 'Aggregate by save path: folder, torrents, total size, per-status counts and missing size',
+    colDir: 'Folder', colTCount: 'Torrents', colTSize: 'Total size', colTOk: 'OK', colTPartial: 'Partial', colTZombie: 'Zombie', colTIncomplete: 'Incomplete', colTMiss: 'Missing size',
+    dirEmpty: 'No folders to group',
+    dirChipTitle: 'Click to clear the folder filter',
+    dirChipText: 'Folder: {dir}',
+    dirRowTitle: 'Click to show only torrents in this folder',
+    subDir: ' · folder {dir}',
+    badgeSize: 'Size mismatch {n}',
+    badgeSizeTitle: 'Completed torrent but on-disk file size differs from qBittorrent (click to expand)',
+    sizeMismatchHead: 'Size mismatch ({n}, expected / actual):',
+    sizeExpectedActual: 'expected {exp} · actual {act}'
   }
 };
 
@@ -969,6 +1047,8 @@ function setLang(code, save){
 }
 
 let REP = null, FILTER = 'all', SEL = new Set(), Q = '';
+// 按目录聚合视图状态：DIR_FILTER=null 表示未按目录筛选；'' 是合法的「空 savePath」目录。
+let DIR_OPEN = false, DIR_FILTER = null, DIR_SORT = {key:'size', dir:-1};
 
 const $ = s => document.querySelector(s);
 const fmt = b => { if(b==null) return '-'; const u=['B','KB','MB','GB','TB']; let i=0,n=b; while(n>=1024&&i<u.length-1){n/=1024;i++;} return n.toFixed(n<10?2:1)+' '+u[i]; };
@@ -1138,6 +1218,16 @@ function detailRow(it){
   html += it.missingCount
     ? fileListHtml(it, 200)
     : '<div class="dim">' + escapeHtml(t('allPresent')) + '</div>';
+  if(it.sizeMismatchCount > 0){
+    const sm = it.sizeMismatchFiles || [];
+    html += '<div class="dhead" style="margin-top:10px"><span class="dim">' + escapeHtml(t('sizeMismatchHead', {n: it.sizeMismatchCount})) + '</span></div>' +
+      '<div class="flist">' + sm.map(f =>
+        '<div class="fitem"><span class="fpath" title="' + escapeHtml(f.path) + '">' + escapeHtml(f.path) + '</span>' +
+        '<span class="fsize">' + escapeHtml(t('sizeExpectedActual', {exp: fmt(f.expectedSize), act: fmt(f.actualSize)})) + '</span></div>'
+      ).join('') +
+      (it.sizeMismatchCount - sm.length > 0 ? '<div class="dim" style="padding:6px 0">' + escapeHtml(t('moreHidden', {n: it.sizeMismatchCount - sm.length})) + '</div>' : '') +
+      '</div>';
+  }
   if(it.disabledCount > 0){
     html += '<div class="tip-warn">' + t('disabledWarnHtml', {n: it.disabledCount}) + '</div>';
   }
@@ -1344,6 +1434,7 @@ function addTagFilter(tag){
 // 具名元素会成为全局属性，容易和函数声明抢名字。
 function clearFilterAll(){
   F_CAT.clear(); F_TAG.clear();
+  DIR_FILTER = null;
   try { localStorage.removeItem(FILTERS_KEY); } catch(e){}
   DD_Q.cat = ''; DD_Q.tag = '';
   const cs = ddEl('cat', 'Search'), ts = ddEl('tag', 'Search');
@@ -1422,7 +1513,11 @@ function render(){
   FACET.cat = facetCatCounts(base.filter(passTag));
   FACET.tag = facetTagCounts(base.filter(passCat));
   // 跨维度 AND：分类要过、标签也要过
-  const rows = base.filter(it => passCat(it) && passTag(it));
+  const catTag = base.filter(it => passCat(it) && passTag(it));
+  // 目录聚合基于「状态/搜索/分类/标签」后的结果，不受目录筛选本身影响（面板里仍能看到其它目录）
+  const dirAgg = aggregateDirs(catTag);
+  renderDirPanel(dirAgg);
+  const rows = (DIR_FILTER === null) ? catTag : catTag.filter(it => (it.savePath || '') === DIR_FILTER);
   sortRows(rows); // 排序作用在「筛选后」的结果上；明细行由 items 顺序驱动，天然跟随主行，不做 DOM 搬行
   const total = REP.items.length;
   // 副标题：时间/耗时/搜索命中/过滤全部走字典；日期按界面语言取 locale，数字与体积格式保持不变
@@ -1430,11 +1525,12 @@ function render(){
   if(tokens.length) sub += t('subSearch', { q: Q.trim(), n: rows.length, total });
   if(FILTER !== 'all') sub += t('subFilter', { f: t(FILTER_KEYS[FILTER] || 'filterAll') });
   if(F_CAT.size || F_TAG.size) sub += t('subFacet', { n: rows.length, total });
+  if(DIR_FILTER !== null) sub += t('subDir', { dir: DIR_FILTER || '—' });
   $('#sub').textContent = sub;
   renderDD();   // 按钮徽标 + 面板选项/计数（facet）跟着这次结果刷新
   if(!rows.length){
     // 有分类/标签条件时给一句更明确的提示 + 一键清空（清空会同时清掉 localStorage）
-    $('#rows').innerHTML = (F_CAT.size || F_TAG.size)
+    $('#rows').innerHTML = (F_CAT.size || F_TAG.size || DIR_FILTER !== null)
       ? '<tr><td colspan="8" class="dim">' + escapeHtml(t('emptyFiltered')) +
         ' <button type="button" class="linkbtn" id="emptyClear">' + escapeHtml(t('clearFilters')) + '</button></td></tr>'
       : '<tr><td colspan="8" class="dim">' + escapeHtml(t('emptyRow')) + '</td></tr>';
@@ -1449,7 +1545,7 @@ function render(){
     const open = EXPAND_HASH === it.hash;
     const main = '<tr>'+
       '<td><input type="checkbox" class="sel" data-h="'+it.hash+'" '+checked+'></td>'+
-      '<td>'+badge+(it.disabledCount > 0 ? '<div style="margin-top:3px"><span class="badge b-disabled" title="'+escapeHtml(t('badgeDisabledTitle'))+'">'+escapeHtml(t('badgeDisabled', {n:it.disabledCount}))+'</span></div>' : '')+'<div class="mono">'+escapeHtml(it.state)+(checking && !/^checking/i.test(it.state||'') ? escapeHtml(t('stateSubmitted')) : '')+'</div></td>'+
+      '<td>'+badge+(it.disabledCount > 0 ? '<div style="margin-top:3px"><span class="badge b-disabled" title="'+escapeHtml(t('badgeDisabledTitle'))+'">'+escapeHtml(t('badgeDisabled', {n:it.disabledCount}))+'</span></div>' : '')+(it.sizeMismatchCount > 0 ? '<div style="margin-top:3px"><button type="button" class="badge b-size" data-expand="'+it.hash+'" title="'+escapeHtml(t('badgeSizeTitle'))+'">'+escapeHtml(t('badgeSize', {n:it.sizeMismatchCount}))+'</button></div>' : '')+'<div class="mono">'+escapeHtml(it.state)+(checking && !/^checking/i.test(it.state||'') ? escapeHtml(t('stateSubmitted')) : '')+'</div></td>'+
       '<td class="name">'+highlight(it.name, tokens)+'<div class="mono" title="'+escapeHtml(it.savePath||'')+'">'+t('savedAt', {path: highlight(it.savePath||'-', tokens)})+'</div></td>'+
       '<td>'+escapeHtml(it.category||'-')+'</td>'+
       '<td class="tags">'+tagCellHtml(it)+'</td>'+
@@ -1467,6 +1563,94 @@ function render(){
     '</tr>';
     return main + (open ? detailRow(it) : '');
   }).join('');
+}
+
+// ================= 按目录聚合（纯前端，数据来自 /api/audit 的 savePath） =================
+function aggregateDirs(items){
+  const m = new Map();
+  (items || []).forEach(it => {
+    const k = it.savePath || '';
+    let d = m.get(k);
+    if(!d){ d = {dir:k, count:0, size:0, ok:0, partial:0, zombie:0, incomplete:0, missingBytes:0}; m.set(k, d); }
+    d.count++;
+    d.size += it.size || 0;
+    d.missingBytes += it.missingBytes || 0;
+    if(it.severity === 'ok') d.ok++;
+    else if(it.severity === 'partial') d.partial++;
+    else if(it.severity === 'zombie') d.zombie++;
+    else if(it.severity === 'incomplete') d.incomplete++;
+  });
+  return Array.from(m.values());
+}
+const DIR_CMP = {
+  dir: (a,b) => String(a.dir||'').localeCompare(String(b.dir||''), 'zh-CN', {numeric:true}),
+  count: (a,b) => a.count - b.count,
+  size: (a,b) => a.size - b.size,
+  ok: (a,b) => a.ok - b.ok,
+  partial: (a,b) => a.partial - b.partial,
+  zombie: (a,b) => a.zombie - b.zombie,
+  incomplete: (a,b) => a.incomplete - b.incomplete,
+  miss: (a,b) => a.missingBytes - b.missingBytes
+};
+function renderDirPanel(dirs){
+  const wrap = $('#dirPanel'); if(!wrap) return;
+  wrap.hidden = !DIR_OPEN;
+  const btn = $('#dirToggle'); if(btn) btn.classList.toggle('on', DIR_OPEN);
+  const chip = $('#dirChip');
+  if(chip){
+    chip.hidden = (DIR_FILTER === null);
+    if(DIR_FILTER !== null){
+      chip.textContent = t('dirChipText', {dir: DIR_FILTER || '—'}) + ' ✕';
+      chip.title = t('dirChipTitle');
+    }
+  }
+  if(!DIR_OPEN) return;
+  const rows = (dirs || []).slice().sort((a,b) => ((DIR_CMP[DIR_SORT.key] || DIR_CMP.size)(a,b) || 0) * DIR_SORT.dir);
+  $('#dirTbl').querySelectorAll('th[data-dsort]').forEach(th => {
+    const on = th.dataset.dsort === DIR_SORT.key;
+    th.classList.toggle('sorted', on);
+    const ind = th.querySelector('.sort-ind');
+    if(ind) ind.textContent = on ? (DIR_SORT.dir > 0 ? '▲' : '▼') : '';
+  });
+  $('#dirRows').innerHTML = rows.length ? rows.map(d => {
+    const name = d.dir || '—';
+    const sel = (DIR_FILTER !== null && DIR_FILTER === d.dir);
+    return '<tr class="dirrow" data-dir="'+escapeHtml(d.dir)+'" title="'+escapeHtml(t('dirRowTitle'))+'"'+(sel?' style="outline:2px solid var(--accent);outline-offset:-2px"':'')+'>'+
+      '<td class="dpath">'+escapeHtml(name)+'</td>'+
+      '<td class="dnum">'+d.count+'</td>'+
+      '<td class="dnum">'+fmt(d.size)+'</td>'+
+      '<td class="dnum c-ok">'+d.ok+'</td>'+
+      '<td class="dnum c-warn">'+d.partial+'</td>'+
+      '<td class="dnum c-bad">'+d.zombie+'</td>'+
+      '<td class="dnum c-inc">'+d.incomplete+'</td>'+
+      '<td class="dnum" style="color:'+(d.missingBytes>0?'var(--warn)':'var(--dim)')+'">'+fmt(d.missingBytes)+'</td>'+
+      '</tr>';
+  }).join('') : '<tr><td colspan="8" class="dim">'+escapeHtml(t('dirEmpty'))+'</td></tr>';
+}
+if($('#dirToggle')) $('#dirToggle').onclick = () => { DIR_OPEN = !DIR_OPEN; render(); };
+if($('#dirChip')) $('#dirChip').onclick = () => { DIR_FILTER = null; render(); };
+if($('#dirTbl')){
+  const dhead = $('#dirTbl').querySelector('thead');
+  const dsort = key => {
+    if(DIR_SORT.key === key) DIR_SORT.dir = -DIR_SORT.dir;
+    else DIR_SORT = {key:key, dir:(key === 'dir' ? 1 : -1)};
+    render();
+  };
+  dhead.addEventListener('click', e => {
+    const th = e.target.closest('th[data-dsort]'); if(!th) return;
+    dsort(th.dataset.dsort);
+  });
+  dhead.addEventListener('keydown', e => {
+    if(e.key !== 'Enter' && e.key !== ' ') return;
+    const th = e.target.closest('th[data-dsort]'); if(!th) return;
+    e.preventDefault(); dsort(th.dataset.dsort);
+  });
+  $('#dirRows').addEventListener('click', e => {
+    const tr = e.target.closest('tr[data-dir]'); if(!tr) return;
+    DIR_FILTER = tr.dataset.dir || '';
+    DIR_OPEN = false;
+    render();
+  });
 }
 
 let EXPAND_HASH = null; // 手风琴：同一时间只展开一个
@@ -2143,6 +2327,7 @@ function fillCfg(c){
   $('#cfgTTL').value = c.sessionTTL || '';
   $('#cfgGrace').value = c.rotateGrace || '';
   $('#cfgTimeout').value = c.timeoutSeconds || '';
+  $('#cfgLogDays').value = (c.logRotateDays >= 1 && c.logRotateDays <= 30) ? c.logRotateDays : 7;
   const cfgErr = $('#cfgErr');
   if(cfgErr){
     cfgErr.style.display = c.configError ? 'block' : 'none';
@@ -2151,7 +2336,7 @@ function fillCfg(c){
   $('#cfgToken').textContent = c.tokenEnabled ? t('cfgTokenOn') : t('cfgTokenOff');
   fillTokenMeta();
   const ro = !c.canWrite;
-  ['#cfgUrl', '#cfgUser', '#cfgPass', '#cfgClear', '#cfgListen', '#cfgPathMap', '#cfgTTL', '#cfgGrace', '#cfgTimeout'].forEach(s => { $(s).disabled = ro; });
+  ['#cfgUrl', '#cfgUser', '#cfgPass', '#cfgClear', '#cfgListen', '#cfgPathMap', '#cfgTTL', '#cfgGrace', '#cfgTimeout', '#cfgLogDays'].forEach(s => { $(s).disabled = ro; });
   ['#svcSave', '#qbSave'].forEach(s => { $(s).disabled = ro; $(s).style.display = ro ? 'none' : ''; });
   $('#cfgRO').style.display = ro ? 'block' : 'none';
   $('#cfgRO').textContent = ro
@@ -2242,7 +2427,8 @@ function svcPayload(){
     pathMap: linesToPm($('#cfgPathMap').value),
     sessionTTL: $('#cfgTTL').value.trim(),
     rotateGrace: $('#cfgGrace').value.trim(),
-    timeoutSeconds: parseInt($('#cfgTimeout').value, 10)
+    timeoutSeconds: parseInt($('#cfgTimeout').value, 10),
+    logRotateDays: parseInt($('#cfgLogDays').value, 10)
   };
 }
 
@@ -2262,6 +2448,7 @@ function svcValidate(p){
   if(p.sessionTTL && !DUR_RE.test(p.sessionTTL)) return t('cfgNeedDuration');
   if(p.rotateGrace && !DUR_RE.test(p.rotateGrace)) return t('cfgNeedDuration');
   if(!(p.timeoutSeconds >= 1 && p.timeoutSeconds <= 3600)) return t('cfgNeedTimeout');
+  if(!(p.logRotateDays >= 1 && p.logRotateDays <= 30)) return t('cfgNeedLogDays');
   return '';
 }
 
@@ -2375,7 +2562,7 @@ $('#cfgModal').onclick = e => { if(e.target.id === 'cfgModal') cfgClose(); };
 ['#cfgUrl', '#cfgUser', '#cfgPass'].forEach(s => $(s).addEventListener('keydown', e => {
   if(e.key === 'Enter'){ e.preventDefault(); testQbit(); }
 }));
-['#cfgListen', '#cfgTTL', '#cfgGrace', '#cfgTimeout'].forEach(s => $(s).addEventListener('keydown', e => {
+['#cfgListen', '#cfgTTL', '#cfgGrace', '#cfgTimeout', '#cfgLogDays'].forEach(s => $(s).addEventListener('keydown', e => {
   if(e.key === 'Enter'){ e.preventDefault(); saveService(); }
 }));
 document.addEventListener('keydown', e => {
