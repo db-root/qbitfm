@@ -536,7 +536,6 @@ qBittorrent 多数写接口只接受 `application/x-www-form-urlencoded`，传 J
 
 - [x] **补齐 / 重新校验按钮**（v0.2.0 已实施）
 - [x] **完整补齐（会真的开始下载）+ 强制校验（只校验不下载）**（v0.5.0 已实施）
-- [ ] 每日自动巡检 + 异常推送（Webhook / Telegram）
 - [ ] 按目录聚合视图、按体积排序
 - [ ] 导出 CSV / JSON 报告
 - [ ] 发布到飞牛应用商店（准备清单见 `docs/DEPLOY.md`）
