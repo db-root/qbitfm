@@ -356,13 +356,17 @@ curl -X POST 'http://127.0.0.1:18099/api/torrents/fill?token=xxx' \
 
 ---
 
-## GET /api/logs/download
+## GET /api/logs
 
-下载**近 30 天**的操作日志：把 `<配置目录>/logs/` 下近 30 天的明文 `actions-YYYY-MM-DD.jsonl` 与 `logs/archive/actions-YYYY-MM.zip` 中近 30 天的条目合并成一个 zip 返回。需要鉴权（未鉴权 403 `{"error":"token 无效"}`，同现有 API）；非 GET/HEAD 返回 405。
+返回最近 `days` 天（默认 7，允许 1..30，非法值 400）解析后的操作日志条目数组（`time` / `action` / `hash` / `name` / `ok` / `error`），含明文日志与按月归档；坏行跳过，不 500。需要鉴权；非 GET/HEAD 返回 405。界面「日志」弹窗用它展示近 7 天日志。
+
+## GET /api/logs/download?days=1|15|30
+
+下载指定时间窗的操作日志（`days` 只允许 `1` / `15` / `30`，缺省 30，其它值 400）：把 `<配置目录>/logs/` 与 `logs/archive/actions-YYYY-MM.zip` 中该时间窗内的条目合并成一个 zip 返回。需要鉴权（未鉴权 403 `{"error":"token 无效"}`，同现有 API）；非 GET/HEAD 返回 405。超过 30 天的日志会自动删除，不会被打包。
 
 - 响应：`Content-Type: application/zip`，`Content-Disposition: attachment; filename="qbitfm-logs-YYYYMMDD.zip"`
 - zip 内明文在根路径（`actions-YYYY-MM-DD.jsonl`），来自归档的条目带 `archive/` 前缀，保留原文件名
-- 只按严格文件名规则挑选，不读取日志目录外的任何文件（无路径穿越面）；超过 30 天的明文/归档条目不会被打包
+- 只按严格文件名规则挑选，不读取日志目录外的任何文件（无路径穿越面）；超出所选时间窗或超过 30 天的条目不会被打包
 
 ### 操作日志
 

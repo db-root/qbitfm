@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -486,17 +487,168 @@ func startActionLogRotator() {
 	}()
 }
 
-// ---------------- 下载：GET /api/logs/download ----------------
+// ---------------- 查询 / 下载：GET /api/logs 与 GET /api/logs/download ----------------
 //
 // 只在 logs/ 目录与 archive/ 子目录里按严格文件名规则挑选「近 30 天」的文件，
 // 合并成一个 zip 返回；不打开任何用户传入的路径，杜绝越权读取/路径穿越。
-func buildLogsZip(now time.Time) ([]byte, error) {
+// logWindowCutoff 返回近 days 天的时间窗起点（含当天，即 days=1 只含今天）。
+func logWindowCutoff(now time.Time, days int) time.Time {
+	if days < 1 {
+		days = 1
+	}
+	return logDay(now).AddDate(0, 0, -(days - 1))
+}
+
+// loadActionLogEntries 读出最近 days 天（含当天）的日志条目：明文日志与按月归档里
+// 落在时间窗内的文件都读取；坏行（非法 JSON / 时间无法解析）直接跳过不报错。
+// 结果按时间升序（同一时间保持文件/行顺序）。
+func loadActionLogEntries(now time.Time, days int) []actionLogEntry {
+	out := make([]actionLogEntry, 0, 64)
+	dir := logsDir()
+	if dir == "" {
+		return out
+	}
+	cutoff := logWindowCutoff(now, days)
+	seenFiles := map[string]bool{}
+
+	readFile := func(name string, data []byte) {
+		for _, line := range strings.Split(string(data), "\n") {
+			line = strings.TrimSpace(line)
+			if line == "" {
+				continue
+			}
+			var e actionLogEntry
+			if err := json.Unmarshal([]byte(line), &e); err != nil {
+				continue
+			}
+			t, err := time.Parse(time.RFC3339, e.Time)
+			if err != nil || t.Before(cutoff) {
+				continue
+			}
+			out = append(out, e)
+		}
+	}
+
+	if entries, err := os.ReadDir(dir); err == nil {
+		for _, e := range entries {
+			if e.IsDir() {
+				continue
+			}
+			d, ok := parseActionLogName(e.Name())
+			if !ok || d.Before(cutoff) {
+				continue
+			}
+			data, err := os.ReadFile(filepath.Join(dir, e.Name()))
+			if err != nil {
+				continue
+			}
+			seenFiles[e.Name()] = true
+			readFile(e.Name(), data)
+		}
+	}
+	archiveDir := filepath.Join(dir, actionLogArchiveDir)
+	if entries, err := os.ReadDir(archiveDir); err == nil {
+		names := make([]string, 0, len(entries))
+		for _, e := range entries {
+			if e.IsDir() {
+				continue
+			}
+			if _, ok := parseArchiveName(e.Name()); ok {
+				names = append(names, e.Name())
+			}
+		}
+		sort.Strings(names)
+		for _, an := range names {
+			zr, err := zip.OpenReader(filepath.Join(archiveDir, an))
+			if err != nil {
+				continue
+			}
+			for _, f := range zr.File {
+				if f.FileInfo().IsDir() {
+					continue
+				}
+				base := filepath.Base(f.Name)
+				d, ok := parseActionLogName(base)
+				if !ok || d.Before(cutoff) || seenFiles[base] {
+					continue
+				}
+				rc, err := f.Open()
+				if err != nil {
+					continue
+				}
+				data, rerr := io.ReadAll(rc)
+				rc.Close()
+				if rerr != nil {
+					continue
+				}
+				seenFiles[base] = true
+				readFile(base, data)
+			}
+			_ = zr.Close()
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		ti, ei := time.Parse(time.RFC3339, out[i].Time)
+		tj, ej := time.Parse(time.RFC3339, out[j].Time)
+		if ei != nil || ej != nil {
+			return false
+		}
+		return ti.Before(tj)
+	})
+	return out
+}
+
+// readLogDaysParam 解析 days 查询参数：缺省用 def；allowed 为 nil 时允许 1..30，
+// 否则只允许 allowed 列表里的值。非法值返回错误（调用方应 400）。
+func readLogDaysParam(r *http.Request, def int, allowed []int) (int, error) {
+	raw := strings.TrimSpace(r.URL.Query().Get("days"))
+	if raw == "" {
+		return def, nil
+	}
+	v, err := strconv.Atoi(raw)
+	if err != nil {
+		return 0, fmt.Errorf("days 参数非法：%q", raw)
+	}
+	if allowed == nil {
+		if v < 1 || v > logRetentionDays {
+			return 0, fmt.Errorf("days 需在 1..%d 之间", logRetentionDays)
+		}
+		return v, nil
+	}
+	for _, a := range allowed {
+		if v == a {
+			return v, nil
+		}
+	}
+	parts := make([]string, 0, len(allowed))
+	for _, a := range allowed {
+		parts = append(parts, strconv.Itoa(a))
+	}
+	return 0, fmt.Errorf("days 只允许 %s", strings.Join(parts, "、"))
+}
+
+// handleLogsList 返回最近 days 天（默认 7）解析后的日志条目数组；坏行跳过不 500。
+func handleLogsList(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "GET only"})
+		return
+	}
+	days, err := readLogDaysParam(r, 7, nil)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	entries := loadActionLogEntries(time.Now(), days)
+	writeJSON(w, http.StatusOK, entries)
+}
+
+func buildLogsZip(now time.Time, days int) ([]byte, error) {
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)
 	seen := map[string]bool{}
 	dir := logsDir()
 	if dir != "" {
-		cutoff := logDay(now).AddDate(0, 0, -logRetentionDays)
+		cutoff := logWindowCutoff(now, days)
 		if entries, err := os.ReadDir(dir); err == nil {
 			for _, e := range entries {
 				if e.IsDir() {
@@ -587,8 +739,14 @@ func handleLogsDownload(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "GET only"})
 		return
 	}
+	// 统一校验：仅允许 1 / 15 / 30；不传默认 30（兼容旧的无参下载链接）。
+	days, err := readLogDaysParam(r, logRetentionDays, []int{1, 15, 30})
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
 	now := time.Now()
-	data, err := buildLogsZip(now)
+	data, err := buildLogsZip(now, days)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "打包日志失败：" + err.Error()})
 		return

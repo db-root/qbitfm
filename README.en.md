@@ -252,7 +252,8 @@ If `qbitUser` is set but `qbitPass` is empty, a warning is logged at startup.
 | POST | `/api/torrents/pause` | Pause torrents; form field `hashes=…` |
 | POST | `/api/torrents/resume` | Resume torrents; form field `hashes=…` |
 | POST | `/api/torrents/recheck` | Recheck (refill); form field `hashes=…`, max 3 per request, never auto-resumes |
-| GET | `/api/logs/download` | Download the last 30 days of action logs (plaintext + monthly archives as one zip, `qbitfm-logs-YYYYMMDD.zip`); auth required |
+| GET | `/api/logs` | Parsed action-log entries for the last `days` days (default 7, 1–30); auth required |
+| GET | `/api/logs/download?days=1\|15\|30` | Download action logs for the chosen window (plaintext + monthly archives as one zip, `qbitfm-logs-YYYYMMDD.zip`); auth required |
 
 ```bash
 # CLI/scripts use the X-Token header (?token= in the URL is only for the one-time browser bootstrap)

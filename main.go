@@ -2419,7 +2419,9 @@ func newMux() *http.ServeMux {
 
 	mux.HandleFunc("/api/audit", authOnly(handleAudit))
 
-	// 操作日志下载：只读接口（GET），鉴权语义与其它 API 相同；只打包 logs/ 下近 30 天的文件。
+	// 操作日志：只读接口（GET），鉴权语义与其它 API 相同；
+	// /api/logs 返回解析后的条目（默认最近 7 天），/api/logs/download 按 1/15/30 天窗口打包。
+	mux.HandleFunc("/api/logs", authOnly(handleLogsList))
 	mux.HandleFunc("/api/logs/download", authOnly(handleLogsDownload))
 
 	// 连接信息：查看（GET）/ 保存并立即生效（POST，写操作要 CSRF 头）

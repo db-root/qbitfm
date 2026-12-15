@@ -394,7 +394,8 @@ go run . -config /tmp/qbitfm-dev.json
 | GET | `/api/config` | 查看配置文件内容（listen / qbit 地址 / 用户名 / 是否已设密码 / pathMap / TTL / 超时 / 能否保存 / configError），不回显密码 |
 | POST | `/api/config/test` | 只测试连接，JSON 体 `{qbitUrl,qbitUser,qbitPass}`；失败也返回 200 + 可读原因 |
 | POST | `/api/config` | 保存到配置文件并立即生效（可带 `listen`/`pathMap`/`sessionTTL`/`rotateGrace`/`timeoutSeconds`/`logRotateDays`/`clearPass`）；非法值 400、目录不可写 409 |
-| GET | `/api/logs/download` | 下载近 30 天操作日志（明文 + 压缩归档合并 zip，`qbitfm-logs-YYYYMMDD.zip`）；需要鉴权 |
+| GET | `/api/logs` | 最近 `days` 天（默认 7，1..30）操作日志条目数组；需要鉴权 |
+| GET | `/api/logs/download?days=1\|15\|30` | 按时间窗下载操作日志（明文 + 压缩归档合并 zip，`qbitfm-logs-YYYYMMDD.zip`）；需要鉴权 |
 
 ```bash
 # CLI/脚本用 X-Token 头（地址栏的 ?token= 只用于浏览器一次性引导）

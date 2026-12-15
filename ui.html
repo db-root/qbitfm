@@ -160,6 +160,7 @@
   .b-zombie{background:var(--bd-zombie-bg);color:var(--bd-zombie-fg);border-color:var(--bd-zombie-bd)}
   .b-partial{background:var(--bd-partial-bg);color:var(--bd-partial-fg);border-color:var(--bd-partial-bd)}
   .b-ok{background:var(--bd-ok-bg);color:var(--bd-ok-fg);border-color:var(--bd-ok-bd)}
+  .b-bad{background:var(--bd-zombie-bg);color:var(--bd-zombie-fg);border-color:var(--bd-zombie-bd)}
   .b-unknown{background:var(--bd-unknown-bg);color:var(--bd-unknown-fg);border-color:var(--bd-unknown-bd)}
   .b-incomplete{background:var(--bd-incomplete-bg);color:var(--bd-incomplete-fg);border-color:var(--bd-incomplete-bd)}
   .b-checking{background:var(--bd-checking-bg);color:var(--bd-checking-fg);border-color:var(--bd-checking-bd)}
@@ -168,6 +169,16 @@
   .badge.b-size{background:var(--bd-disabled-bg);color:var(--bd-disabled-fg);border-color:var(--bd-disabled-bd);cursor:pointer;font-family:inherit;line-height:1.5}
   .badge.b-size:hover{filter:brightness(1.08)}
   /* 按目录聚合面板：桌面/窄屏都用横向滚动兜底，行可点击筛选 */
+  .dirchip[hidden]{display:none}
+  .logmodal{max-width:760px}
+  .loglist{display:flex;flex-direction:column;gap:6px;margin:8px 0 12px}
+  .logitem{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:baseline;padding:8px 10px;border:1px solid var(--line);border-radius:8px;font-size:12px;background:var(--chip-on-bg)}
+  .logtime{color:var(--dim);font-variant-numeric:tabular-nums;white-space:nowrap}
+  .logbody{min-width:0;word-break:break-word;flex:1 1 220px}
+  .logerr{color:var(--bad)}
+  .logact{font-weight:600}
+  .logdlrow{display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end;padding:0 20px 16px;flex:0 0 auto}
+  .logdlrow select{background:var(--input-bg);border:1px solid var(--line);color:var(--fg);border-radius:8px;padding:6px 10px;font-size:13px}
   .dirchip{display:inline-flex;align-items:center;gap:4px;max-width:min(460px,62vw);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:5px 10px;border:1px solid var(--accent);border-radius:999px;font-size:12px;color:var(--fg);background:var(--chip-on-bg);cursor:pointer}
   .mini.on{color:var(--fg);border-color:var(--accent);background:var(--chip-on-bg)}
   .dirwrap{overflow:auto;max-height:42vh;background:var(--card);border:1px solid var(--line);border-radius:10px;margin:0 0 12px}
@@ -293,6 +304,7 @@
     <input id="q" type="search" placeholder="搜索种子名 / 路径 / 关键字" data-i18n-ph="searchPh" autocomplete="off">
     <button id="themeBtn" class="iconbtn" title="切换明暗主题" data-i18n-title="themeToggle"><span id="themeIcon">☀</span></button>
     <button id="langBtn" class="iconbtn" title="切换界面语言" data-i18n-title="langToggle"><span id="langLabel">EN</span></button>
+    <button id="logBtn" title="查看最近 7 天操作日志" data-i18n-title="logBtnTitle" data-i18n="btnLogs">日志</button>
     <button id="cfgBtn" title="查看 / 修改 qBittorrent 连接信息" data-i18n-title="cfgBtnTitle" data-i18n="btnSettings">设置</button>
     <button id="refresh" class="primary" data-i18n="btnRefresh">刷新</button>
     <button id="logoutBtn" title="退出登录" data-i18n-title="logoutTitle" data-i18n="btnLogout" hidden>退出</button>
@@ -523,15 +535,29 @@
         </div>
         <div class="ro" id="rotRO"></div>
       </section>
-      <!-- ④ 操作日志：页面不展示日志条目，只提供近 30 天下载入口 -->
-      <section class="cfgsec" id="secLogs">
-        <h4 data-i18n="cfgSecLogs">操作日志</h4>
-        <div class="secHint" data-i18n="cfgSecLogsHint">页面不展示日志内容；可下载近 30 天的明文日志与压缩归档（合并 zip）。只记录写操作（删除/校验/补齐/暂停/继续），不含令牌、密码与 Cookie。</div>
-        <a id="logDownload" class="dlbtn" href="/api/logs/download" download data-i18n="logDownload">下载近 30 天操作日志</a>
-      </section>
     </div>
     <div class="mActions">
       <button id="cfgCancel" data-i18n="cfgClose">关闭</button>
+    </div>
+  </div>
+</div>
+<div id="logModal" class="modal-bg" hidden>
+  <div class="modal logmodal">
+    <h3 data-i18n="logTitle">操作日志</h3>
+    <div class="modal-scroll">
+      <div class="secHint" data-i18n="logHint">显示最近 7 天的操作日志（仅记录删除/校验/补齐/暂停/继续）。</div>
+      <div id="logList" class="loglist"><div class="dim" data-i18n="logLoading">读取中…</div></div>
+      <div class="secHint" style="margin-top:8px" data-i18n="logAutoDelete">超过 30 天的日志会自动删除。</div>
+    </div>
+    <div class="logdlrow">
+      <label for="logDays" class="dim" data-i18n="logDownloadRange">下载范围</label>
+      <select id="logDays">
+        <option value="1" data-i18n="logDays1">近 1 天</option>
+        <option value="15" data-i18n="logDays15">近 15 天</option>
+        <option value="30" selected data-i18n="logDays30">近 30 天</option>
+      </select>
+      <button id="logDownloadBtn" class="primary" data-i18n="logDownloadBtn">下载日志</button>
+      <button id="logCancel" data-i18n="cfgClose">关闭</button>
     </div>
   </div>
 </div>
@@ -774,6 +800,28 @@ const I18N = {
     dirChipText: '目录：{dir}',
     dirRowTitle: '点击只显示该目录的种子',
     subDir: ' · 目录 {dir}',
+    btnLogs: '日志',
+    logBtnTitle: '查看最近 7 天操作日志',
+    logTitle: '操作日志',
+    logHint: '显示最近 7 天的操作日志（仅记录删除/校验/补齐/暂停/继续）。',
+    logLoading: '读取中…',
+    logEmpty: '最近 7 天没有操作日志',
+    logLoadFail: '读取日志失败：{msg}',
+    logAutoDelete: '超过 30 天的日志会自动删除。',
+    logDownloadRange: '下载范围',
+    logDays1: '近 1 天',
+    logDays15: '近 15 天',
+    logDays30: '近 30 天',
+    logDownloadBtn: '下载日志',
+    logUnnamed: '(未命名)',
+    logOk: '成功',
+    logFail: '失败',
+    logActDelete: '删除种子',
+    logActRecheck: '重新校验',
+    logActFill: '完整补齐',
+    logActPause: '暂停',
+    logActResume: '继续',
+    logActUnknown: '未知操作',
     badgeSize: '大小异常 {n}',
     badgeSizeTitle: '已下完但磁盘文件大小与 qBittorrent 记录不一致（点击展开明细）',
     sizeMismatchHead: '大小异常（{n} 个，期望 / 实际）：',
@@ -992,6 +1040,28 @@ const I18N = {
     dirChipText: 'Folder: {dir}',
     dirRowTitle: 'Click to show only torrents in this folder',
     subDir: ' · folder {dir}',
+    btnLogs: 'Logs',
+    logBtnTitle: 'View recent 7 days of action logs',
+    logTitle: 'Action log',
+    logHint: 'Showing action logs from the last 7 days (delete/recheck/fill/pause/resume only).',
+    logLoading: 'Loading…',
+    logEmpty: 'No action logs in the last 7 days',
+    logLoadFail: 'Failed to load logs: {msg}',
+    logAutoDelete: 'Logs older than 30 days are deleted automatically.',
+    logDownloadRange: 'Download range',
+    logDays1: 'Last 1 day',
+    logDays15: 'Last 15 days',
+    logDays30: 'Last 30 days',
+    logDownloadBtn: 'Download logs',
+    logUnnamed: '(unnamed)',
+    logOk: 'OK',
+    logFail: 'Failed',
+    logActDelete: 'Delete torrent',
+    logActRecheck: 'Recheck',
+    logActFill: 'Fill',
+    logActPause: 'Pause',
+    logActResume: 'Resume',
+    logActUnknown: 'Unknown action',
     badgeSize: 'Size mismatch {n}',
     badgeSizeTitle: 'Completed torrent but on-disk file size differs from qBittorrent (click to expand)',
     sizeMismatchHead: 'Size mismatch ({n}, expected / actual):',
@@ -2541,6 +2611,51 @@ async function saveQbit(){
   }
 }
 
+// ================= 操作日志弹窗（近 7 天展示 + 1/15/30 天下载） =================
+function logActionLabel(a){
+  const map = {delete:'logActDelete', recheck:'logActRecheck', fill:'logActFill', pause:'logActPause', resume:'logActResume'};
+  return t(map[a] || 'logActUnknown');
+}
+function renderLogEntries(entries){
+  const box = $('#logList');
+  if(!box) return;
+  if(!entries || !entries.length){
+    box.innerHTML = '<div class="dim">' + escapeHtml(t('logEmpty')) + '</div>';
+    return;
+  }
+  box.innerHTML = entries.slice().reverse().map(e => {
+    const when = String(e.time || '').replace('T', ' ').slice(0, 19);
+    const ok = !!e.ok;
+    const name = e.name ? escapeHtml(e.name) : '<span class="dim">' + escapeHtml(t('logUnnamed')) + '</span>';
+    const err = e.error ? '<div class="logerr">' + escapeHtml(e.error) + '</div>' : '';
+    return '<div class="logitem">' +
+      '<span class="logtime">' + escapeHtml(when) + '</span>' +
+      '<span class="badge ' + (ok ? 'b-ok' : 'b-bad') + '">' + escapeHtml(t(ok ? 'logOk' : 'logFail')) + '</span>' +
+      '<span class="logact">' + escapeHtml(logActionLabel(e.action)) + '</span>' +
+      '<span class="logbody">' + name + ' <span class="mono">' + escapeHtml(e.hash || '') + '</span>' + err + '</span>' +
+      '</div>';
+  }).join('');
+}
+async function openLogs(){
+  $('#logModal').hidden = false;
+  const box = $('#logList');
+  if(box) box.innerHTML = '<div class="dim">' + escapeHtml(t('logLoading')) + '</div>';
+  try {
+    const entries = await api('/api/logs?days=7');
+    renderLogEntries(entries);
+  } catch(e) {
+    if(box) box.innerHTML = '<div class="logerr">' + escapeHtml(t('logLoadFail', {msg: e.message})) + '</div>';
+  }
+}
+function closeLogs(){ $('#logModal').hidden = true; }
+$('#logBtn').onclick = openLogs;
+$('#logCancel').onclick = closeLogs;
+$('#logModal').onclick = e => { if(e.target.id === 'logModal') closeLogs(); };
+$('#logDownloadBtn').onclick = () => {
+  const d = ($('#logDays') && $('#logDays').value) || '30';
+  window.location.href = '/api/logs/download?days=' + encodeURIComponent(d);
+};
+
 $('#cfgBtn').onclick = openCfg;
 $('#cfgCancel').onclick = cfgClose;
 $('#svcSave').onclick = saveService;
@@ -2566,7 +2681,9 @@ $('#cfgModal').onclick = e => { if(e.target.id === 'cfgModal') cfgClose(); };
   if(e.key === 'Enter'){ e.preventDefault(); saveService(); }
 }));
 document.addEventListener('keydown', e => {
-  if(e.key === 'Escape' && !$('#cfgModal').hidden) cfgClose();
+  if(e.key !== 'Escape') return;
+  if(!$('#logModal').hidden) closeLogs();
+  else if(!$('#cfgModal').hidden) cfgClose();
 });
 
 // ---------------- 启动：主题 / 语言 / 首次加载 ----------------

@@ -409,3 +409,84 @@ func TestLogNameParsing(t *testing.T) {
 		}
 	}
 }
+
+func TestLogsListAndDownloadWindows(t *testing.T) {
+	testEnv(t, "tok-w")
+	dir := logsDir()
+	today := logDay(time.Now())
+	now := time.Now()
+	line := func(action, hash string, ts time.Time) string {
+		b, _ := json.Marshal(actionLogEntry{Time: ts.Format(time.RFC3339), Action: action, Hash: hash, Name: "n-" + hash, OK: true})
+		return string(b) + "\n"
+	}
+	writeTestLog(t, dir, dailyLogName(today), line("delete", "h1", now)+"not-json\n"+line("fill", "h2", now))
+	writeTestLog(t, dir, dailyLogName(today.AddDate(0, 0, -10)), line("pause", "h3", now.AddDate(0, 0, -10)))
+	writeTestLog(t, dir, dailyLogName(today.AddDate(0, 0, -20)), line("resume", "h4", now.AddDate(0, 0, -20)))
+
+	// 未鉴权 403
+	req := httptest.NewRequest(http.MethodGet, "/api/logs", nil)
+	if w := doReq(newMux(), req); w.Code != http.StatusForbidden {
+		t.Fatalf("未鉴权应 403，得到 %d", w.Code)
+	}
+
+	get := func(path string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodGet, path, nil)
+		r.Header.Set("X-Token", "tok-w")
+		return doReq(newMux(), r)
+	}
+	// 默认 7 天：只有今天的 2 条，坏行被跳过
+	w := get("/api/logs")
+	if w.Code != http.StatusOK {
+		t.Fatalf("/api/logs 应 200，得到 %d：%s", w.Code, w.Body.String())
+	}
+	var entries []actionLogEntry
+	if err := json.Unmarshal(w.Body.Bytes(), &entries); err != nil {
+		t.Fatalf("响应不是 JSON 数组：%v", err)
+	}
+	if len(entries) != 2 {
+		t.Fatalf("默认 7 天应有 2 条，得到 %d：%+v", len(entries), entries)
+	}
+
+	// 15 天含 10 天前，30 天含 20 天前；31 天非法 400
+	if n := len(loadActionLogEntries(now, 15)); n != 3 {
+		t.Fatalf("15 天应有 3 条，得到 %d", n)
+	}
+	if n := len(loadActionLogEntries(now, 30)); n != 4 {
+		t.Fatalf("30 天应有 4 条，得到 %d", n)
+	}
+	if w := get("/api/logs?days=31"); w.Code != http.StatusBadRequest {
+		t.Fatalf("days=31 应 400，得到 %d", w.Code)
+	}
+	if w := get("/api/logs/download?days=2"); w.Code != http.StatusBadRequest {
+		t.Fatalf("download days=2 应 400，得到 %d", w.Code)
+	}
+
+	// 下载 1 天只含今天；15 天含 10 天前；30 天含 20 天前
+	zipNames := func(days string) map[string]bool {
+		w := get("/api/logs/download?days=" + days)
+		if w.Code != http.StatusOK {
+			t.Fatalf("download days=%s 应 200，得到 %d：%s", days, w.Code, w.Body.String())
+		}
+		zr, err := zip.NewReader(bytes.NewReader(w.Body.Bytes()), int64(w.Body.Len()))
+		if err != nil {
+			t.Fatalf("响应不是合法 zip：%v", err)
+		}
+		m := map[string]bool{}
+		for _, f := range zr.File {
+			m[f.Name] = true
+		}
+		return m
+	}
+	m1 := zipNames("1")
+	if !m1[dailyLogName(today)] || m1[dailyLogName(today.AddDate(0, 0, -10))] {
+		t.Fatalf("1 天窗口不对：%v", m1)
+	}
+	m15 := zipNames("15")
+	if !m15[dailyLogName(today)] || !m15[dailyLogName(today.AddDate(0, 0, -10))] || m15[dailyLogName(today.AddDate(0, 0, -20))] {
+		t.Fatalf("15 天窗口不对：%v", m15)
+	}
+	m30 := zipNames("30")
+	if !m30[dailyLogName(today.AddDate(0, 0, -20))] {
+		t.Fatalf("30 天窗口应含 20 天前：%v", m30)
+	}
+}
