@@ -31,7 +31,7 @@
 ```yaml
 services:
   qbitfm:
-    image: qbitfm:0.8.3
+    image: qbitfm:0.8.4
     container_name: qbitfm
     restart: unless-stopped
     network_mode: host            # 直接访问 127.0.0.1:10001 的 qbit WebUI
@@ -84,7 +84,7 @@ scp /tmp/qbitfm-deploy/qbitfm /tmp/qbitfm-deploy/Dockerfile.runtime root@<NAS-IP
 ~~~bash
 cd /vol1/1000/docker-compose-file/qbitfm
 chmod 755 qbitfm && chmod 644 Dockerfile.runtime   # 见下方「飞牛特有坑」
-docker build -f Dockerfile.runtime -t qbitfm:0.8.3 .
+docker build -f Dockerfile.runtime -t qbitfm:0.8.4 .
 docker compose up -d
 docker logs --tail 3 qbitfm
 # qbitfm 0.8.0（commit none）启动：config=/config/qbitfm.json listen=0.0.0.0:18099 qbit=http://127.0.0.1:10001 token=file qbit-auth=账号密码 ...（时间戳/字段以实际为准）
@@ -92,7 +92,7 @@ docker logs --tail 3 qbitfm
 
 arm64 机器（部分飞牛 ARM 机型）把 GOARCH 换成 arm64 即可。
 
-**做法二**：目标机能联网时直接 docker build -t qbitfm:0.8.3 .（多阶段，自动拉 golang 镜像）。
+**做法二**：目标机能联网时直接 docker build -t qbitfm:0.8.4 .（多阶段，自动拉 golang 镜像）。
 
 ### 版本号从哪来
 
@@ -286,7 +286,7 @@ proxy_set_header X-Forwarded-Proto $scheme;
 ```bash
 # 1) 拉新代码 / 新二进制
 # 2) 重新构建镜像
-docker build -f Dockerfile.runtime -t qbitfm:0.8.3 .
+docker build -f Dockerfile.runtime -t qbitfm:0.8.4 .
 # 3) 改 compose 里的 tag 后滚动更新
 docker compose up -d
 ```
@@ -369,7 +369,7 @@ docker compose restart qbitfm
 ~~~bash
 cd /vol1/1000/docker-compose-file/qbitfm
 docker compose down            # 停并删容器
-docker rmi qbitfm:0.8.3        # 需要时再删镜像（旧 tag 保留即可秒回滚）
+docker rmi qbitfm:0.8.4        # 需要时再删镜像（旧 tag 保留即可秒回滚）
 ~~~
 
 本服务**无状态**：不写数据库，配置只有 `config/` 目录里的 `qbitfm.json` + `token` 两个文件。删容器不影响 qbit 的种子与文件；`config/` 留着就能原样重装（**备份就是备份这个目录**）。

@@ -4,12 +4,13 @@ WORKDIR /src
 
 # 版本号由 CI 通过 --build-arg VERSION=x.y.z 传入，源码直构时是 dev
 ARG VERSION=dev
+ARG COMMIT=none
 
 COPY go.mod ./
 RUN go mod download
 
-COPY main.go ui.html ./
-RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/qbitfm .
+COPY main.go logstore.go ui.html ./
+RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${VERSION} -X main.commit=${COMMIT}" -o /out/qbitfm .
 
 # ---------- 运行阶段 ----------
 FROM alpine:3.20

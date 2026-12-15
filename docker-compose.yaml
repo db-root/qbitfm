@@ -15,8 +15,8 @@
 services:
   qbitfm:
     # 直接用 Docker Hub 上的多架构镜像；想从本机编译产物打包，就把这里改成
-    # qbitfm:0.8.3，并用 Dockerfile.runtime 自行 build
-    image: bin12121/qbitfm:0.8.3
+    # qbitfm:0.8.4，并用 Dockerfile.runtime 自行 build
+    image: bin12121/qbitfm:0.8.4
     container_name: qbitfm
     restart: unless-stopped
 
