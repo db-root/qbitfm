@@ -643,6 +643,10 @@ func TestTokenPrintCommand(t *testing.T) {
 	if got := tokenPrintCommand(); got != "" {
 		t.Fatalf("FPK 形态不下发取令牌命令，得到 %q", got)
 	}
+	cfg.configFile = "/vol1/@appconf/qbitfm/qbitfm.json"
+	if got := tokenPrintCommand(); got != "" {
+		t.Fatalf("FPK 实际路径（@appconf）不下发取令牌命令，得到 %q", got)
+	}
 }
 
 // 令牌与 qBittorrent 密码相同：允许使用（用户可能就是想要同一个），但要给提示。

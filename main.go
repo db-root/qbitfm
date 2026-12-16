@@ -540,7 +540,7 @@ func buildReport(ctx context.Context) *report {
 	start := time.Now()
 	var ts []torrent
 	if err := qbitGet(ctx, "/api/v2/torrents/info", &ts); err != nil {
-		return &report{GeneratedAt: time.Now(), Error: "读取 qbit 失败: " + err.Error()}
+		return &report{GeneratedAt: time.Now(), Items: []item{}, Error: "读取 qbit 失败: " + err.Error()}
 	}
 
 	items := make([]item, len(ts))
@@ -1747,13 +1747,17 @@ func printTokenUsage(tok string) {
 // tokenPrintCommand 给界面用：告诉用户「在服务器上执行哪条命令能取回令牌」。
 // 按运行形态分别给出容器 / 飞牛 FPK / 二进制三种写法。
 // isFnosPackage 判断当前是否运行在飞牛应用商店安装包（FPK）布局下。
+// 注意：实际配置路径常为 /vol1/@appconf/qbitfm/qbitfm.json（TRIM_PKGETC 直接传绝对路径，
+// 不走 /var/apps/qbitfm/etc 软链），所以不能只看 /var/apps/ 前缀。
 func isFnosPackage() bool {
-	return strings.HasPrefix(cfg.configFile, "/var/apps/")
+	if os.Getenv("TRIM_APPNAME") != "" {
+		return true
+	}
+	return strings.HasPrefix(cfg.configFile, "/var/apps/") || strings.Contains(cfg.configFile, "/@appconf/")
 }
 
 func tokenPrintCommand() string {
-	cfgPath := cfg.configFile
-	if strings.HasPrefix(cfgPath, "/var/apps/") {
+	if isFnosPackage() {
 		// 飞牛 FPK：不提供可执行命令获取令牌（用户从安装向导设置，或看启动日志/界面轮换）
 		return ""
 	}

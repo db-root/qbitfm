@@ -1564,6 +1564,7 @@ function render(){
     $('#rows').innerHTML = '<tr><td colspan="8" class="dim">' + escapeHtml(t('loading')) + '</td></tr>';
     return;
   }
+  if(!Array.isArray(REP.items)) REP.items = [];
   $('#cTotal').textContent = REP.total;
   $('#cOk').textContent = REP.ok;
   $('#cPartial').textContent = REP.partial;

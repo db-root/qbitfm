@@ -427,6 +427,17 @@ docker exec qbitfm /qbitfm -print-token      # Docker（容器名按实际替换
 
 ## 常见问题
 
+**Q：飞牛应用商店版打开后提示「请求失败：读取 qbit 失败: qbit /api/v2/torrents/info -> HTTP 403」？**
+
+qBittorrent 没放行 qbitFM（403 = 网络通但未授权）。两种解法任选：
+
+- 在 qbitFM「设置 → qBittorrent 连接」填 qBittorrent 地址 + 账号密码，再点测试连接；
+- 或者在 qBittorrent 的 WebUI 选项里给 qbitFM 所在主机/来源 IP 加白名单。
+
+**Q：飞牛应用商店版所有种子都显示缺失 / 读不到下载目录？**
+
+飞牛商店版以专用应用用户（qbitfm）运行，默认不能读取用户目录。到「飞牛应用中心 → qbitFM → 应用设置 → 授权目录」把 qBittorrent 的下载目录加进去即可（**只读授权就够**：qbitFM 只对文件做 stat/读取，校验、补齐、删除种子等操作都是走 qBittorrent WebUI API，不会直接改文件）。同理，商店版的「监听端口」由安装向导设置、应用内不可改，因为飞牛桌面入口端口在安装时固化。
+
 **Q：所有种子都显示「整包缺失 / 缺失」，是不是磁盘出问题了？**
 
 九成不是磁盘问题，而是**容器挂载路径与 qBittorrent 报告的 `save_path` 不一致**：qbit 说文件在 `/vol2/1000/qbit/...`，qbitfm 容器里在同一个绝对路径却看不到文件，于是全部判成缺失。

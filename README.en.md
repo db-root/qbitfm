@@ -289,6 +289,14 @@ Found a vulnerability? Please follow [SECURITY.md](SECURITY.md) — do **not** o
 
 ## FAQ
 
+**Q: In the fnOS App Store build, I get "读取 qbit 失败 ... HTTP 403".**
+
+qBittorrent is rejecting qbitFM (403 = reachable but not authorized). Either fill in the qBittorrent URL and username/password under Settings → qBittorrent connection, or add qbitFM's host/source IP to qBittorrent's WebUI whitelist.
+
+**Q: In the fnOS App Store build, every torrent is missing / the download folder is unreadable.**
+
+The store build runs as the dedicated qbitfm package user and cannot read user directories by default. Add the qBittorrent download directory under fnOS App Center → qbitFM → App settings → Authorized directories. **Read-only access is sufficient**: qbitFM only stats/reads files; recheck, refill and torrent deletion go through the qBittorrent WebUI API and never write files directly. For the same reason the listen port is set by the install wizard and cannot be changed in the app (the fnOS desktop entry port is fixed at install time).
+
 **Q: Every torrent shows as "fully missing (zombie)" / missing — is my disk broken?**
 
 Nine times out of ten it is **not** the disk: the container mount path does not match the `save_path` reported by qBittorrent. qBittorrent says files live at `/vol2/1000/qbit/...`, but qbitfm cannot see them at the same absolute path inside the container, so everything is flagged as missing.
