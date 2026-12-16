@@ -1749,8 +1749,8 @@ func printTokenUsage(tok string) {
 func tokenPrintCommand() string {
 	cfgPath := cfg.configFile
 	if strings.HasPrefix(cfgPath, "/var/apps/") {
-		// FPK：/var/apps/qbitfm/etc/qbitfm.json → 包内自带的 cmd/token 包装脚本
-		return filepath.Dir(filepath.Dir(cfgPath)) + "/cmd/token"
+		// 飞牛 FPK：不提供可执行命令获取令牌（用户从安装向导设置，或看启动日志/界面轮换）
+		return ""
 	}
 	if inContainer() {
 		// 容器内二进制固定在 /qbitfm；容器名默认 qbitfm，按实际替换

@@ -5,6 +5,26 @@
       {
         "type": "tips",
         "helpText": "qbitFM 需要读取 qBittorrent 的下载目录才能检查种子文件。安装完成后，请到「飞牛应用中心 → qbitFM → 应用设置 → 授权目录」添加下载目录（只读即可）。打开应用后，在设置中填写 qBittorrent WebUI 地址与账号密码。"
+      },
+      {
+        "type": "text",
+        "field": "wizard_port",
+        "label": "服务端口",
+        "helpText": "qbitFM 网页访问端口，默认 18099（1024–65535）。如果被其他应用占用可改。",
+        "initValue": "18099",
+        "rules": [
+          { "required": true, "message": "请填写端口" },
+          { "pattern": "^[0-9]+$", "message": "端口必须是数字" }
+        ]
+      },
+      {
+        "type": "password",
+        "field": "wizard_token",
+        "label": "访问令牌（可选）",
+        "helpText": "登录 qbitFM 用的令牌，至少 16 位；留空自动生成（之后可在界面里改/轮换）。",
+        "rules": [
+          { "pattern": "^$|^.{16,128}$", "message": "令牌需为 16–128 位，或留空自动生成" }
+        ]
       }
     ]
   }

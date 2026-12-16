@@ -640,8 +640,8 @@ func TestTokenPrintCommand(t *testing.T) {
 		t.Fatalf("二进制形态应给 qbitfm -print-token，得到 %q", got)
 	}
 	cfg.configFile = "/var/apps/qbitfm/etc/qbitfm.json"
-	if got := tokenPrintCommand(); got != "/var/apps/qbitfm/cmd/token" {
-		t.Fatalf("FPK 形态应给包内 cmd/token，得到 %q", got)
+	if got := tokenPrintCommand(); got != "" {
+		t.Fatalf("FPK 形态不下发取令牌命令，得到 %q", got)
 	}
 }
 

@@ -37,10 +37,13 @@ ensure_default_config() {
 	if [ -f "$CONFIG_FILE" ]; then
 		return 0
 	fi
+	_qport="${wizard_port:-${TRIM_SERVICE_PORT:-$DEFAULT_PORT}}"
+	case "$_qport" in ''|*[!0-9]*) _qport="$DEFAULT_PORT" ;; esac
+	if [ "$_qport" -lt 1024 ] || [ "$_qport" -gt 65535 ]; then _qport="$DEFAULT_PORT"; fi
 	umask 077
-	cat >"$CONFIG_FILE" <<'JSON'
+	cat >"$CONFIG_FILE" <<JSON
 {
-  "listen": "0.0.0.0:18099",
+  "listen": "0.0.0.0:$_qport",
   "qbitUrl": "http://127.0.0.1:10001",
   "qbitUser": "",
   "qbitPass": "",

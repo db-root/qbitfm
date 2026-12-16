@@ -6,6 +6,41 @@ _app_root="$(cd -- "$_self_dir/.." && pwd)"
 _target="${TRIM_APPDEST:-$_app_root/target}"
 . "$_target/bin/qbitfm-env.sh"
 ensure_dirs
+
+# 端口校验（向导 wizard_port，默认 18099）
+if [ -n "${wizard_port:-}" ]; then
+	case "$wizard_port" in
+		''|*[!0-9]*)
+			echo "端口必须是 1024–65535 的数字：$wizard_port" > "${TRIM_TEMP_LOGFILE:-/dev/null}" 2>/dev/null || true
+			echo "端口必须是 1024–65535 的数字：$wizard_port" >&2
+			exit 1
+			;;
+	esac
+	if [ "$wizard_port" -lt 1024 ] || [ "$wizard_port" -gt 65535 ]; then
+		echo "端口必须在 1024–65535 之间：$wizard_port" > "${TRIM_TEMP_LOGFILE:-/dev/null}" 2>/dev/null || true
+		echo "端口必须在 1024–65535 之间：$wizard_port" >&2
+		exit 1
+	fi
+fi
+
+# 可选：安装向导里填写的访问令牌（留空则首次启动自动生成）
+if [ -n "${wizard_token:-}" ]; then
+	_tlen=$(printf '%s' "$wizard_token" | wc -c | tr -d ' ')
+	if [ "$_tlen" -lt 16 ] || [ "$_tlen" -gt 128 ]; then
+		echo "访问令牌长度需为 16–128 位（留空自动生成）" > "${TRIM_TEMP_LOGFILE:-/dev/null}" 2>/dev/null || true
+		echo "访问令牌长度需为 16–128 位（留空自动生成）" >&2
+		exit 1
+	fi
+	if [ ! -f "$TOKEN_FILE" ]; then
+		umask 077
+		printf '%s' "$wizard_token" > "$TOKEN_FILE"
+		chmod 600 "$TOKEN_FILE" 2>/dev/null || true
+		unset wizard_token
+		echo "已写入安装向导设置的访问令牌：$TOKEN_FILE"
+	fi
+	unset wizard_token
+fi
+
 ensure_default_config
 echo "qbitFM 安装完成。请到 应用设置 → 授权目录 添加 qBittorrent 下载目录。"
 exit 0
