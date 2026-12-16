@@ -21,10 +21,7 @@
         "type": "password",
         "field": "wizard_token",
         "label": "访问令牌（可选）",
-        "helpText": "登录 qbitFM 用的令牌，至少 16 位；留空自动生成（之后可在界面里改/轮换）。",
-        "rules": [
-          { "pattern": "^$|^.{16,128}$", "message": "令牌需为 16–128 位，或留空自动生成" }
-        ]
+        "helpText": "登录 qbitFM 用的令牌，留空 = 首次启动自动生成 32 位（之后可在界面里改/轮换）。"
       }
     ]
   }

@@ -25,12 +25,6 @@ fi
 
 # 可选：安装向导里填写的访问令牌（留空则首次启动自动生成）
 if [ -n "${wizard_token:-}" ]; then
-	_tlen=$(printf '%s' "$wizard_token" | wc -c | tr -d ' ')
-	if [ "$_tlen" -lt 16 ] || [ "$_tlen" -gt 128 ]; then
-		echo "访问令牌长度需为 16–128 位（留空自动生成）" > "${TRIM_TEMP_LOGFILE:-/dev/null}" 2>/dev/null || true
-		echo "访问令牌长度需为 16–128 位（留空自动生成）" >&2
-		exit 1
-	fi
 	if [ ! -f "$TOKEN_FILE" ]; then
 		umask 077
 		printf '%s' "$wizard_token" > "$TOKEN_FILE"
