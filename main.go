@@ -24,6 +24,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -392,7 +393,7 @@ func loginQbit(ctx context.Context, client *http.Client, base, user, pass string
 	req.Header.Set("Referer", base)
 	resp, err := client.Do(req)
 	if err != nil {
-		return fmt.Errorf("连接 qBittorrent 失败：%w", err)
+		return fmt.Errorf("无法连接 qBittorrent：请确认 qBittorrent 正在运行，并在「设置 → qBittorrent 连接」填写正确的 WebUI 地址")
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 256))
@@ -402,7 +403,7 @@ func loginQbit(ctx context.Context, client *http.Client, base, user, pass string
 		return nil
 	}
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("qBittorrent 登录失败：HTTP %d（可能是地址或 WebUI 端口不对，或 WebUI 未开启）", resp.StatusCode)
+		return fmt.Errorf("无法登录 qBittorrent：请确认 WebUI 地址/端口正确且 WebUI 已开启")
 	}
 	// 成功返回 "Ok."；账号密码错返回 "Fails."；触发了 IP 封禁会返回 "Your IP has been banned"
 	text := strings.TrimSpace(string(body))
@@ -410,9 +411,9 @@ func loginQbit(ctx context.Context, client *http.Client, base, user, pass string
 	case strings.HasPrefix(text, "Ok"):
 		return nil
 	case strings.Contains(text, "banned"):
-		return fmt.Errorf("qBittorrent 登录失败：来源 IP 已被封禁（多次失败触发），换 IP 或在 qbit 里解除")
+		return fmt.Errorf("qBittorrent 拒绝登录：来源 IP 已被封禁，请在 qBittorrent 中解除或更换来源 IP")
 	default:
-		return fmt.Errorf("qBittorrent 登录失败：用户名或密码不正确")
+		return fmt.Errorf("qBittorrent 拒绝登录：用户名或密码不正确，请在「设置 → qBittorrent 连接」修改")
 	}
 }
 
@@ -464,7 +465,7 @@ func qbitDo(ctx context.Context, method, path string, body []byte, contentType s
 		req.Header.Set("Referer", base)
 		resp, err := qbitHTTP().Do(req)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("无法连接 qBittorrent：请确认 qBittorrent 正在运行，并在「设置 → qBittorrent 连接」填写正确的 WebUI 地址")
 		}
 		// SID 过期：重新登录后重放一次请求
 		if (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden) && user != "" && attempt == 0 {
@@ -488,7 +489,8 @@ func qbitGet(ctx context.Context, path string, out any) error {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("qbit %s -> HTTP %d", path, resp.StatusCode)
+		_, user, _, _ := connNow()
+		return qbitStatusErr(resp.StatusCode, user != "")
 	}
 	return json.NewDecoder(resp.Body).Decode(out)
 }
@@ -500,7 +502,8 @@ func qbitPost(ctx context.Context, path string, form url.Values) error {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {
-		return fmt.Errorf("qbit %s -> HTTP %d", path, resp.StatusCode)
+		_, user, _, _ := connNow()
+		return qbitStatusErr(resp.StatusCode, user != "")
 	}
 	return nil
 }
@@ -540,12 +543,15 @@ func buildReport(ctx context.Context) *report {
 	start := time.Now()
 	var ts []torrent
 	if err := qbitGet(ctx, "/api/v2/torrents/info", &ts); err != nil {
-		return &report{GeneratedAt: time.Now(), Items: []item{}, Error: "读取 qbit 失败: " + err.Error()}
+		return &report{GeneratedAt: time.Now(), Items: []item{}, Error: err.Error()}
 	}
 
 	items := make([]item, len(ts))
 	sem := make(chan struct{}, 8)
 	var wg sync.WaitGroup
+	var permDenied int64
+	var permMu sync.Mutex
+	var permPath string
 	for i, t := range ts {
 		wg.Add(1)
 		go func(i int, t torrent) {
@@ -573,6 +579,14 @@ func buildReport(ctx context.Context) *report {
 				p := filepath.Join(root, filepath.FromSlash(f.Name))
 				fi, err := os.Stat(p)
 				if err != nil {
+					if os.IsPermission(err) {
+						atomic.AddInt64(&permDenied, 1)
+						permMu.Lock()
+						if permPath == "" {
+							permPath = root
+						}
+						permMu.Unlock()
+					}
 					it.MissingCount++
 					it.MissingBytes += f.Size
 					if len(it.MissingFiles) < maxMissingDetail {
@@ -630,6 +644,19 @@ func buildReport(ctx context.Context) *report {
 		}
 		return rep.Items[i].MissingBytes > rep.Items[j].MissingBytes
 	})
+	if atomic.LoadInt64(&permDenied) > 0 {
+		permMu.Lock()
+		dir := permPath
+		permMu.Unlock()
+		if dir == "" {
+			dir = "下载目录"
+		}
+		if isFnosPackage() {
+			rep.Error = fmt.Sprintf("无法读取下载目录 %s（没有访问权限）：请到飞牛「应用中心 → qbitFM → 应用设置 → 授权目录」添加该目录（只读即可）", dir)
+		} else {
+			rep.Error = fmt.Sprintf("无法读取下载目录 %s（没有访问权限）：请检查目录挂载/权限，或在「设置 → 路径映射」中将其映射到可访问的位置", dir)
+		}
+	}
 	rep.TookMs = time.Since(start).Milliseconds()
 	return rep
 }
@@ -1860,11 +1887,11 @@ func qbitStatusErr(code int, hasUser bool) error {
 		return nil
 	case code == http.StatusUnauthorized || code == http.StatusForbidden:
 		if hasUser {
-			return fmt.Errorf("qBittorrent 拒绝访问（HTTP %d）：账号或密码不对，或该 IP 不在 WebUI 白名单、被临时封禁", code)
+			return fmt.Errorf("qBittorrent 拒绝访问：请检查「设置 → qBittorrent 连接」中的用户名和密码，或在 qBittorrent 中把本机 IP 加入 WebUI 白名单")
 		}
-		return fmt.Errorf("qBittorrent 要求登录（HTTP %d）：请填写用户名密码，或把来源 IP 加入 WebUI 的 IP 白名单", code)
+		return fmt.Errorf("qBittorrent 要求登录：请在「设置 → qBittorrent 连接」填写用户名和密码，或在 qBittorrent 中把本机 IP 加入 WebUI 白名单")
 	default:
-		return fmt.Errorf("qBittorrent 返回 HTTP %d", code)
+		return fmt.Errorf("qBittorrent 返回异常：请检查 qBittorrent WebUI 是否正常运行")
 	}
 }
 
