@@ -31,7 +31,7 @@
 ```yaml
 services:
   qbitfm:
-    image: qbitfm:0.8.4
+    image: qbitfm:0.8.5
     container_name: qbitfm
     restart: unless-stopped
     network_mode: host            # 直接访问 127.0.0.1:10001 的 qbit WebUI
@@ -84,7 +84,7 @@ scp /tmp/qbitfm-deploy/qbitfm /tmp/qbitfm-deploy/Dockerfile.runtime root@<NAS-IP
 ~~~bash
 cd /vol1/1000/docker-compose-file/qbitfm
 chmod 755 qbitfm && chmod 644 Dockerfile.runtime   # 见下方「飞牛特有坑」
-docker build -f Dockerfile.runtime -t qbitfm:0.8.4 .
+docker build -f Dockerfile.runtime -t qbitfm:0.8.5 .
 docker compose up -d
 docker logs --tail 3 qbitfm
 # qbitfm 0.8.0（commit none）启动：config=/config/qbitfm.json listen=0.0.0.0:18099 qbit=http://127.0.0.1:10001 token=file qbit-auth=账号密码 ...（时间戳/字段以实际为准）
@@ -92,7 +92,7 @@ docker logs --tail 3 qbitfm
 
 arm64 机器（部分飞牛 ARM 机型）把 GOARCH 换成 arm64 即可。
 
-**做法二**：目标机能联网时直接 docker build -t qbitfm:0.8.4 .（多阶段，自动拉 golang 镜像）。
+**做法二**：目标机能联网时直接 docker build -t qbitfm:0.8.5 .（多阶段，自动拉 golang 镜像）。
 
 ### 版本号从哪来
 
@@ -159,7 +159,7 @@ systemctl daemon-reload && systemctl enable --now qbitfm
 | 容器（Docker / compose） | `/config/qbitfm.json` | 检测到 `/.dockerenv` 时使用；compose 里挂 `./config:/config`（根文件系统只读，这是唯一可写卷）|
 | 二进制 / 普通用户 | `~/.config/qbitfm/config.json` | 遵循 `XDG_CONFIG_HOME`；拿不到用户配置目录时回落 `/etc/qbitfm/config.json` |
 | systemd / 系统级 | 建议显式指定 | 启动参数 `-config /etc/qbitfm/config.json` |
-| 飞牛 FPK 包 | `/var/apps/qbitfm/etc/qbitfm.json` | 包内启动脚本显式传 `-config`（`etc` → `/vol1/@appconf/qbitfm`，升级保留） |
+| 飞牛 FPK 包（官方 1.x） | `/vol1/@appconf/qbitfm/qbitfm.json`（`/var/apps/qbitfm/etc` → `@appconf`） | 包内启动脚本显式传 `-config`，升级/卸载重装保留 |
 
 唯一的覆盖方式是启动参数 `-config`（**没有** `CONFIG_FILE` 环境变量了）。
 文件不存在时程序会**自动创建默认配置**（0600）；配置目录不可写时创建失败，界面自动变成只读（只能测试连接），
@@ -256,9 +256,9 @@ docker logs --tail 3 qbitfm | tail -1
 |---|---|---|---|---|
 | 二进制 / systemd | `$XDG_CONFIG_HOME/qbitfm/config.json` 或 `~/.config/qbitfm/config.json` | 同目录 `token` | 启动日志；`qbitfm -config <路径> -print-token` | 界面；或 `-rotate-token` + 重启 |
 | Docker | `/config/qbitfm.json`（`/config` 是可写卷） | `/config/token` | `docker logs qbitfm`；`docker exec qbitfm /qbitfm -print-token`（镜像无 shell，别 `docker exec sh`） | 界面（推荐）；或 `-rotate-token` + 重启容器 |
-| 飞牛 FPK | `/var/apps/qbitfm/etc/qbitfm.json`（`etc` → `/vol1/@appconf/qbitfm`） | `/var/apps/qbitfm/etc/token` → 落在 `@appconf`，升级保留 | 应用日志 `@appdata/logs/qbitfm.log`；`/var/apps/qbitfm/cmd/token` | 界面；或 `-rotate-token` + 重启应用 |
+| 飞牛 FPK（官方 1.x） | `/vol1/@appconf/qbitfm/qbitfm.json` | 同目录 `token`（`@appconf`，升级/卸载重装保留） | 安装向导设置；或应用日志 `@appdata/qbitfm/logs/qbitfm.log`（自动生成的令牌首次启动打印） | 界面轮换 |
 
-> FPK 的启动参数固定为 `-config /var/apps/qbitfm/etc/qbitfm.json`（只有一个参数，监听地址在配置文件的 `listen` 里）。
+> FPK 的启动参数固定为 `-config $TRIM_PKGETC/qbitfm.json`（即 `@appconf/qbitfm/qbitfm.json`；监听地址由安装向导端口写入 `listen` 并在应用内锁定）。
 
 ## 反代为 HTTPS / 域名访问
 
@@ -286,7 +286,7 @@ proxy_set_header X-Forwarded-Proto $scheme;
 ```bash
 # 1) 拉新代码 / 新二进制
 # 2) 重新构建镜像
-docker build -f Dockerfile.runtime -t qbitfm:0.8.4 .
+docker build -f Dockerfile.runtime -t qbitfm:0.8.5 .
 # 3) 改 compose 里的 tag 后滚动更新
 docker compose up -d
 ```
@@ -369,7 +369,7 @@ docker compose restart qbitfm
 ~~~bash
 cd /vol1/1000/docker-compose-file/qbitfm
 docker compose down            # 停并删容器
-docker rmi qbitfm:0.8.4        # 需要时再删镜像（旧 tag 保留即可秒回滚）
+docker rmi qbitfm:0.8.5        # 需要时再删镜像（旧 tag 保留即可秒回滚）
 ~~~
 
 本服务**无状态**：不写数据库，配置只有 `config/` 目录里的 `qbitfm.json` + `token` 两个文件。删容器不影响 qbit 的种子与文件；`config/` 留着就能原样重装（**备份就是备份这个目录**）。

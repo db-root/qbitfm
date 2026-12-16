@@ -263,10 +263,9 @@ curl -s -H "X-Token: $TOKEN" "http://127.0.0.1:18099/api/audit?refresh=1" \
 # read the current token (file-based source)
 qbitfm -print-token                          # binary / systemd
 docker exec qbitfm /qbitfm -print-token      # Docker (replace the container name)
-/var/apps/qbitfm/cmd/token                   # fnOS FPK
 ```
 
-> Not signed in? The sign-in dialog tells you exactly which command to run on the server.
+> Not signed in? The sign-in dialog shows the token file path and startup log (binary/Docker builds also show the command to print it; the fnOS App Store build has no such command — set the token in the install wizard or read it from the first-run log).
 > The container image is built `FROM scratch` — there is **no shell**, so use `docker exec <container> /qbitfm …`, never `docker exec -it … sh`.
 
 Full response schema: [`docs/API.md`](docs/API.md) (Chinese).
