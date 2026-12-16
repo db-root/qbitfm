@@ -1,0 +1,11 @@
+[
+  {
+    "stepTitle": "qbitFM",
+    "items": [
+      {
+        "type": "tips",
+        "helpText": "qbitFM 需要读取 qBittorrent 的下载目录才能检查种子文件。安装完成后，请到「飞牛应用中心 → qbitFM → 应用设置 → 授权目录」添加下载目录（只读即可）。打开应用后，在设置中填写 qBittorrent WebUI 地址与账号密码。"
+      }
+    ]
+  }
+]

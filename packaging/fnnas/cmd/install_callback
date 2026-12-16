@@ -1,0 +1,11 @@
+#!/bin/sh
+# 安装完成后：准备配置目录与默认配置（不覆盖已有配置/令牌）
+set -u
+_self_dir="$(cd -- "$(dirname -- "$0")" && pwd)"
+_app_root="$(cd -- "$_self_dir/.." && pwd)"
+_target="${TRIM_APPDEST:-$_app_root/target}"
+. "$_target/bin/qbitfm-env.sh"
+ensure_dirs
+ensure_default_config
+echo "qbitFM 安装完成。请到 应用设置 → 授权目录 添加 qBittorrent 下载目录。"
+exit 0

@@ -1,0 +1,3 @@
+#!/bin/sh
+# 卸载后：默认保留用户配置/令牌/日志（位于 @appconf / @appdata）
+exit 0

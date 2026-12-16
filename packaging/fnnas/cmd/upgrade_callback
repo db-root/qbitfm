@@ -1,0 +1,10 @@
+#!/bin/sh
+# 升级后：确保配置存在（保留旧配置与令牌）
+set -u
+_self_dir="$(cd -- "$(dirname -- "$0")" && pwd)"
+_app_root="$(cd -- "$_self_dir/.." && pwd)"
+_target="${TRIM_APPDEST:-$_app_root/target}"
+. "$_target/bin/qbitfm-env.sh"
+ensure_dirs
+ensure_default_config
+exit 0

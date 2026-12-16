@@ -1,0 +1,12 @@
+#!/bin/sh
+# 升级前：备份当前配置，便于回滚（失败不影响升级）
+set -u
+_self_dir="$(cd -- "$(dirname -- "$0")" && pwd)"
+_app_root="$(cd -- "$_self_dir/.." && pwd)"
+_target="${TRIM_APPDEST:-$_app_root/target}"
+. "$_target/bin/qbitfm-env.sh"
+if [ -f "$CONFIG_FILE" ]; then
+	mkdir -p "$VAR_DIR/backup" 2>/dev/null || true
+	cp "$CONFIG_FILE" "$VAR_DIR/backup/qbitfm.json.bak" 2>/dev/null || true
+fi
+exit 0

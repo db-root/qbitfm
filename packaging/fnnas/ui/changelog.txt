@@ -1,3 +1,0 @@
-qbitFM · 飞牛打包骨架
-构建标识见 manifest 的 version 字段（git commit 短哈希，非递增版本号）。
-详见 GitHub Releases：https://github.com/db-root/qbitfm/releases

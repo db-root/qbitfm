@@ -1,0 +1,9 @@
+#!/bin/sh
+# 卸载前：停止服务
+set -u
+_self_dir="$(cd -- "$(dirname -- "$0")" && pwd)"
+_app_root="$(cd -- "$_self_dir/.." && pwd)"
+if [ -x "$_app_root/cmd/main" ]; then
+	"$_app_root/cmd/main" stop >/dev/null 2>&1 || true
+fi
+exit 0
