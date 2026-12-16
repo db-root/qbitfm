@@ -1746,6 +1746,11 @@ func printTokenUsage(tok string) {
 
 // tokenPrintCommand 给界面用：告诉用户「在服务器上执行哪条命令能取回令牌」。
 // 按运行形态分别给出容器 / 飞牛 FPK / 二进制三种写法。
+// isFnosPackage 判断当前是否运行在飞牛应用商店安装包（FPK）布局下。
+func isFnosPackage() bool {
+	return strings.HasPrefix(cfg.configFile, "/var/apps/")
+}
+
 func tokenPrintCommand() string {
 	cfgPath := cfg.configFile
 	if strings.HasPrefix(cfgPath, "/var/apps/") {
@@ -1934,6 +1939,7 @@ type connView struct {
 	TokenEnabled   bool              `json:"tokenEnabled"`
 	ConfigError    string            `json:"configError"`
 	ReadonlyReason string            `json:"readonlyReason"`
+	ListenLocked   bool              `json:"listenLocked"`
 }
 
 // connTestResp 是 POST /api/config/test 的响应；test 失败也返回 200，方便前端直接展示原因。
@@ -1969,6 +1975,7 @@ func handleConfigGet(w http.ResponseWriter, r *http.Request) {
 		TokenEnabled:   currentToken() != "",
 		ConfigError:    live.configError,
 		ReadonlyReason: reason,
+		ListenLocked:   isFnosPackage(),
 	})
 }
 
@@ -2046,6 +2053,12 @@ func handleConfigSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	live := liveNow()
+	if isFnosPackage() && req.Listen != nil {
+		if v := strings.TrimSpace(*req.Listen); v != live.addr {
+			writeJSON(w, 400, map[string]string{"error": "飞牛应用商店版端口由安装向导设置，界面不可修改；如需改端口请卸载后重新安装"})
+			return
+		}
+	}
 	if canWrite, reason := configWritable(live.configFile); !canWrite {
 		writeJSON(w, 409, map[string]string{"error": "配置目录不可写：" + reason})
 		return

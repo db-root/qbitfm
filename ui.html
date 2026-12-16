@@ -453,6 +453,7 @@
         <div class="field">
           <label for="cfgListen" data-i18n="cfgListenLabel">监听地址（改完需要重启进程才生效）</label>
           <input id="cfgListen" type="text" placeholder="0.0.0.0:18099" autocomplete="off" spellcheck="false">
+          <div class="secHint" id="cfgListenLock" hidden data-i18n="cfgListenLocked"></div>
         </div>
         <div class="field">
           <label for="cfgPathMap" data-i18n="cfgPathMapLabel">路径映射（每行一个 本地路径=容器内路径，留空=不映射）</label>
@@ -763,6 +764,7 @@ const I18N = {
     cfgTokenOff: '未启用',
     cfgRO: '配置目录只读：{reason}。这里只能测试连接；要能保存，请给容器挂载一个可写目录（配置与令牌都写在它下面）。',
     cfgListenLabel: '监听地址（改完需要重启进程才生效）',
+    cfgListenLocked: '飞牛应用商店版：端口由安装向导设置，应用内不可修改。',
     cfgPathMapLabel: '路径映射（每行一个 本地路径=容器内路径，留空=不映射）',
     cfgTTLLabel: '会话有效期（例如 168h）',
     cfgGraceLabel: '旧令牌宽限期（例如 10m）',
@@ -1003,6 +1005,7 @@ const I18N = {
     cfgTokenOff: 'disabled',
     cfgRO: 'Config directory is read-only: {reason}. Only connection tests work here; to save, mount a writable directory (config and token both live there).',
     cfgListenLabel: 'Listen address (needs a restart to take effect)',
+    cfgListenLocked: 'fnOS App Store build: the port is set by the install wizard and cannot be changed here.',
     cfgPathMapLabel: 'Path map (one "local=remote" per line, empty = no mapping)',
     cfgTTLLabel: 'Session TTL (e.g. 168h)',
     cfgGraceLabel: 'Old-token grace (e.g. 10m)',
@@ -2407,6 +2410,10 @@ function fillCfg(c){
   fillTokenMeta();
   const ro = !c.canWrite;
   ['#cfgUrl', '#cfgUser', '#cfgPass', '#cfgClear', '#cfgListen', '#cfgPathMap', '#cfgTTL', '#cfgGrace', '#cfgTimeout', '#cfgLogDays'].forEach(s => { $(s).disabled = ro; });
+  const listenLocked = !!c.listenLocked;
+  const ll = $('#cfgListenLock');
+  if(ll){ ll.hidden = !listenLocked; ll.textContent = listenLocked ? t('cfgListenLocked') : ''; }
+  if(listenLocked) $('#cfgListen').disabled = true;
   ['#svcSave', '#qbSave'].forEach(s => { $(s).disabled = ro; $(s).style.display = ro ? 'none' : ''; });
   $('#cfgRO').style.display = ro ? 'block' : 'none';
   $('#cfgRO').textContent = ro
