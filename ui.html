@@ -142,7 +142,8 @@
   th,td{padding:9px 10px;border-bottom:1px solid var(--line);text-align:left;font-size:13px;vertical-align:top;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   td.name{white-space:normal}
   /* 吸顶表头必须用不透明底色：浅色下用 --th-bg(不透明浅灰)，不能留透明，否则滚动时文字叠字 */
-  th{color:var(--dim);font-weight:500;font-size:12px;position:sticky;top:0;background:var(--th-bg)}
+  /* z-index 必须显式给：否则滚动时行内文本会盖到 sticky 表头上（状态列 missingFiles 叠在「状态」上） */
+  th{color:var(--dim);font-weight:500;font-size:12px;position:sticky;top:0;background:var(--th-bg);z-index:2}
   /* 可排序表头：点击循环 升序→降序→默认；方向用 ▲/▼ + aria-sort 表达 */
   th.sortable{cursor:pointer;user-select:none;padding-right:18px}
   th.sortable:hover{color:var(--fg)}
