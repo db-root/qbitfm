@@ -183,8 +183,7 @@
   .dirchip{display:inline-flex;align-items:center;gap:4px;max-width:min(460px,62vw);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:5px 10px;border:1px solid var(--accent);border-radius:999px;font-size:12px;color:var(--fg);background:var(--chip-on-bg);cursor:pointer}
   .mini.on{color:var(--fg);border-color:var(--accent);background:var(--chip-on-bg)}
   .dirwrap{overflow:auto;max-height:42vh;background:var(--card);border:1px solid var(--line);border-radius:10px;margin:0 0 12px}
-  /* 目录多于 5 条时固定高度，避免长列表把页面撑高/观感不定；5 条以内按内容自适应 */
-  .dirwrap.many{height:360px}
+  /* 目录多于 5 条时高度由 JS 按「表头 + 5 行」实测锁定（只露 5 行、内部滚动）；5 条以内按内容自适应 */
   /* 不用全局 table-layout:fixed：fixed 会把 8 列均分，宽屏下每列数百像素空白、表头与右对齐数字错位。
      改 auto 布局 + 数字列 width:1%（按内容收紧），剩余宽度全部给目录列。 */
   .dirtbl{table-layout:auto;min-width:760px}
@@ -1717,6 +1716,18 @@ function renderDirPanel(dirs){
       '<td class="dnum" style="color:'+(d.missingBytes>0?'var(--warn)':'var(--dim)')+'">'+fmt(d.missingBytes)+'</td>'+
       '</tr>';
   }).join('') : '<tr><td colspan="8" class="dim">'+escapeHtml(t('dirEmpty'))+'</td></tr>';
+  // 超过 5 条时按「表头 + 5 行」实测高度锁定外框（只露 5 行，其余内部滚动）；5 条以内自适应
+  if(rows.length > 5){
+    const head = $('#dirTbl').querySelector('thead').getBoundingClientRect().height;
+    const trs = $('#dirRows').children;
+    let h = head;
+    for(let i = 0; i < 5 && i < trs.length; i++) h += trs[i].getBoundingClientRect().height;
+    wrap.style.height = Math.ceil(h + 2) + 'px';
+    wrap.style.maxHeight = 'none';
+  } else {
+    wrap.style.height = '';
+    wrap.style.maxHeight = '';
+  }
 }
 if($('#dirToggle')) $('#dirToggle').onclick = () => { DIR_OPEN = !DIR_OPEN; render(); };
 if($('#dirChip')) $('#dirChip').onclick = () => { DIR_FILTER = null; render(); };
