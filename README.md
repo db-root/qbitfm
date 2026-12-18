@@ -276,7 +276,7 @@ go run . -config /tmp/qbitfm-dev.json
 ### 配置文件（唯一来源）
 
 ```json
-{ "listen": "0.0.0.0:18099", "qbitUrl": "http://127.0.0.1:10001", "qbitUser": "", "qbitPass": "", "pathMap": {"/vol2/1000/qbit": "/data/qbit"}, "sessionTTL": "168h", "rotateGrace": "10m", "timeoutSeconds": 30, "logRotateDays": 7 }
+{ "listen": "0.0.0.0:18099", "qbitUrl": "http://127.0.0.1:10001", "qbitUser": "", "qbitPass": "", "pathMap": {"/vol2/1000/qbit": "/data/qbit"}, "sessionTTL": "168h", "rotateGrace": "10m", "timeoutSeconds": 30, "logRotateDays": 7, "allowIPv6": false }
 ```
 
 | 字段 | 默认值 | 说明 |
@@ -290,6 +290,7 @@ go run . -config /tmp/qbitfm-dev.json
 | `rotateGrace` | `10m` | 旧令牌轮换后的宽限期 |
 | `timeoutSeconds` | `30` | 访问 qBittorrent 的单请求超时 |
 | `logRotateDays` | `7` | 操作日志明文保留天数（1–30）；更早的按自然月压缩进 `logs/archive/actions-YYYY-MM.zip`，总保留 30 天 |
+| `allowIPv6` | `false` | 是否允许 IPv6 监听；默认 `false` 只绑 IPv4（`tcp4`），开启后为 IPv4+IPv6 双栈，需重启生效 |
 
 - 全部字段可省略；省略即用内置默认值。
 - 首次启动若文件不存在，**程序会自动创建一份带默认值的配置文件**（权限 `0600`），qbit 连接随后就写在里面。
@@ -360,7 +361,7 @@ go run . -config /tmp/qbitfm-dev.json
 
 ![连接设置](docs/images/config-ui.png)
 
-- 能改：`qbitUrl` / `qbitUser` / `qbitPass`（勾「清空密码并改用 IP 白名单」可切回免登录模式）、`listen`、`pathMap`、`sessionTTL`、`rotateGrace`、`timeoutSeconds`、`logRotateDays`
+- 能改：`qbitUrl` / `qbitUser` / `qbitPass`（勾「清空密码并改用 IP 白名单」可切回免登录模式）、`listen`、`pathMap`、`sessionTTL`、`rotateGrace`、`timeoutSeconds`、`logRotateDays`、`allowIPv6`
 - 只读展示：配置文件路径、访问令牌是否启用、令牌来源
 - 「测试连接」只试不存，会回显 qBittorrent 版本与种子数；「保存」写盘后**立即生效**（`pathMap`/`TTL`/`超时`/`qbit` 都即时生效）并自动重扫一次
 - **`listen` 是唯一的例外**：保存后提示「重启进程后生效」，程序不会偷偷重启自己

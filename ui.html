@@ -471,6 +471,10 @@
           <div class="secHint" id="cfgListenLock" hidden data-i18n="cfgListenLocked"></div>
         </div>
         <div class="field">
+          <label class="chkline"><input type="checkbox" id="cfgIPv6"><span data-i18n="cfgIPv6Label">允许 IPv6 访问（默认关闭）</span></label>
+          <div class="secHint" data-i18n="cfgIPv6Hint">默认只监听 IPv4（0.0.0.0）。开启后会同时监听 IPv6（含公网 IPv6），可能将服务直接暴露到外网，请确认防火墙与访问令牌后再开启；改完需要重启进程才生效。</div>
+        </div>
+        <div class="field">
           <label for="cfgPathMap" data-i18n="cfgPathMapLabel">路径映射（每行一个 本地路径=容器内路径，留空=不映射）</label>
           <textarea id="cfgPathMap" rows="2" placeholder="/vol2/1000/qbit=/data/qbit" spellcheck="false"></textarea>
         </div>
@@ -780,6 +784,8 @@ const I18N = {
     cfgRO: '配置目录只读：{reason}。这里只能测试连接；要能保存，请给容器挂载一个可写目录（配置与令牌都写在它下面）。',
     cfgListenLabel: '监听地址（改完需要重启进程才生效）',
     cfgListenLocked: '飞牛应用商店版：端口由安装向导设置，应用内不可修改。',
+    cfgIPv6Label: '允许 IPv6 访问（默认关闭）',
+    cfgIPv6Hint: '默认只监听 IPv4（0.0.0.0）。开启后会同时监听 IPv6（含公网 IPv6），可能将服务直接暴露到外网，请确认防火墙与访问令牌后再开启；改完需要重启进程才生效。',
     cfgPathMapLabel: '路径映射（每行一个 本地路径=容器内路径，留空=不映射）',
     cfgTTLLabel: '会话有效期（例如 168h）',
     cfgGraceLabel: '旧令牌宽限期（例如 10m）',
@@ -787,7 +793,7 @@ const I18N = {
     cfgNeedListen: '监听地址不能为空，格式如 0.0.0.0:18099',
     cfgNeedDuration: '有效期/宽限期要写成 168h、10m、30s 这种形式',
     cfgNeedTimeout: '超时需在 1..3600 秒之间',
-    cfgRestartHint: '监听地址已改：重启进程后生效',
+    cfgRestartHint: '监听设置已改：重启进程后生效',
     cfgErrPrefix: '配置文件有问题：{msg}',
     cfgROFallback: '不可写',
     cfgNeedUrl: '请先填 qBittorrent 地址',
@@ -1021,6 +1027,8 @@ const I18N = {
     cfgRO: 'Config directory is read-only: {reason}. Only connection tests work here; to save, mount a writable directory (config and token both live there).',
     cfgListenLabel: 'Listen address (needs a restart to take effect)',
     cfgListenLocked: 'fnOS App Store build: the port is set by the install wizard and cannot be changed here.',
+    cfgIPv6Label: 'Allow IPv6 access (disabled by default)',
+    cfgIPv6Hint: 'By default only IPv4 (0.0.0.0) is listened on. Enabling this also listens on IPv6 (including public IPv6), which may expose the service directly to the internet — make sure your firewall and access token are in place first. Restart the process to apply.',
     cfgPathMapLabel: 'Path map (one "local=remote" per line, empty = no mapping)',
     cfgTTLLabel: 'Session TTL (e.g. 168h)',
     cfgGraceLabel: 'Old-token grace (e.g. 10m)',
@@ -1028,7 +1036,7 @@ const I18N = {
     cfgNeedListen: 'Listen address is required, e.g. 0.0.0.0:18099',
     cfgNeedDuration: 'Use a duration like 168h, 10m or 30s',
     cfgNeedTimeout: 'Timeout must be between 1 and 3600 seconds',
-    cfgRestartHint: 'Listen address changed: restart the process to apply',
+    cfgRestartHint: 'Listen settings changed: restart the process to apply',
     cfgErrPrefix: 'Config file problem: {msg}',
     cfgROFallback: 'not writable',
     cfgNeedUrl: 'Please fill in the qBittorrent address first',
@@ -2425,6 +2433,7 @@ function fillCfg(c){
   $('#cfgClear').checked = false;
   $('#cfgPath').textContent = c.configPath || '-';
   $('#cfgListen').value = c.listen || '';
+  if($('#cfgIPv6')) $('#cfgIPv6').checked = !!c.allowIPv6;
   $('#cfgPathMap').value = pmToLines(c.pathMap);
   $('#cfgTTL').value = c.sessionTTL || '';
   $('#cfgGrace').value = c.rotateGrace || '';
@@ -2438,7 +2447,7 @@ function fillCfg(c){
   $('#cfgToken').textContent = c.tokenEnabled ? t('cfgTokenOn') : t('cfgTokenOff');
   fillTokenMeta();
   const ro = !c.canWrite;
-  ['#cfgUrl', '#cfgUser', '#cfgPass', '#cfgClear', '#cfgListen', '#cfgPathMap', '#cfgTTL', '#cfgGrace', '#cfgTimeout', '#cfgLogDays'].forEach(s => { $(s).disabled = ro; });
+  ['#cfgUrl', '#cfgUser', '#cfgPass', '#cfgClear', '#cfgListen', '#cfgIPv6', '#cfgPathMap', '#cfgTTL', '#cfgGrace', '#cfgTimeout', '#cfgLogDays'].forEach(s => { $(s).disabled = ro; });
   const listenLocked = !!c.listenLocked;
   const ll = $('#cfgListenLock');
   if(ll){ ll.hidden = !listenLocked; ll.textContent = listenLocked ? t('cfgListenLocked') : ''; }
@@ -2534,7 +2543,8 @@ function svcPayload(){
     sessionTTL: $('#cfgTTL').value.trim(),
     rotateGrace: $('#cfgGrace').value.trim(),
     timeoutSeconds: parseInt($('#cfgTimeout').value, 10),
-    logRotateDays: parseInt($('#cfgLogDays').value, 10)
+    logRotateDays: parseInt($('#cfgLogDays').value, 10),
+    allowIPv6: !!($('#cfgIPv6') && $('#cfgIPv6').checked)
   };
 }
 

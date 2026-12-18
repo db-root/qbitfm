@@ -192,7 +192,8 @@ go run . -config /tmp/qbitfm-dev.json
   "sessionTTL": "168h",
   "rotateGrace": "10m",
   "timeoutSeconds": 30,
-  "logRotateDays": 7
+  "logRotateDays": 7,
+  "allowIPv6": false
 }
 ```
 
@@ -207,6 +208,7 @@ go run . -config /tmp/qbitfm-dev.json
 | `rotateGrace` | `10m` | How long the previous token keeps working after a rotation |
 | `timeoutSeconds` | `30` | Per-request timeout when talking to qBittorrent |
 | `logRotateDays` | `7` | Plain action-log retention in days (1–30); older days are zipped per month into `logs/archive/actions-YYYY-MM.zip`, total retention 30 days |
+| `allowIPv6` | `false` | Allow IPv6 listening; default `false` binds IPv4 only (`tcp4`), enabling gives dual-stack IPv4+IPv6 and needs a restart |
 
 Everything is optional; on first start a config file with defaults is **created for you** (mode 0600). A broken config file never blocks startup: the service comes up with defaults and reports the reason in the log and in the UI (`configError`).
 

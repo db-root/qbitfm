@@ -248,7 +248,7 @@ curl -X POST 'http://127.0.0.1:18099/api/torrents/fill?token=xxx' \
 |---|---|
 | `source` | 恒为 `file`（配置文件）。环境变量来源已移除，这个字段只为兼容保留 |
 | `canWrite` | 配置目录是否真的可写（`read_only: true` 容器没挂 `/config` 时为 `false`） |
-| `listen` / `pathMap` / `sessionTTL` / `rotateGrace` / `timeoutSeconds` / `logRotateDays` | 配置文件里对应字段的当前生效值；`logRotateDays` 默认 7，范围 1..30 |
+| `listen` / `pathMap` / `sessionTTL` / `rotateGrace` / `timeoutSeconds` / `logRotateDays` / `allowIPv6` | 配置文件里对应字段的当前生效值；`logRotateDays` 默认 7，范围 1..30；`allowIPv6` 默认 false（仅 IPv4） |
 | `hasPass` | 是否已设置密码（密码本身不返回） |
 | `authMode` | `account`（账号密码登录）或 `whitelist`（IP 白名单免登录） |
 | `tokenEnabled` | 是否启用了访问令牌（令牌来自令牌文件，不在这里改） |
@@ -320,7 +320,7 @@ curl -X POST 'http://127.0.0.1:18099/api/torrents/fill?token=xxx' \
 请求体与 `/api/config/test` 相同，另支持 `"clearPass": true`。
 **所有字段都是可选的（部分更新）**：没出现的字段保持当前值，不会被清空——
 
-- 只发 `listen` / `pathMap` / `sessionTTL` / `rotateGrace` / `timeoutSeconds` / `logRotateDays`：只改服务设置，qbit 三项与令牌相关状态原样不动
+- 只发 `listen` / `pathMap` / `sessionTTL` / `rotateGrace` / `timeoutSeconds` / `logRotateDays` / `allowIPv6`：只改服务设置，qbit 三项与令牌相关状态原样不动
 - 只发 `qbitUrl` / `qbitUser` / `qbitPass` / `clearPass`：只改连接信息，服务设置原样不动；`qbitPass` 传空串 = 不修改；`clearPass:true` = 用户名密码一起清空（切回 IP 白名单）
 - 一个字段都没有（`{}` 或全是 `null`）→ 400 `{"error":"没有需要保存的字段"}`
 
@@ -333,7 +333,7 @@ curl -X POST 'http://127.0.0.1:18099/api/torrents/fill?token=xxx' \
 
 `pathMap` 支持对象或 `["/a=/b"]` 写法。这些字段写进同一个配置文件：
 
-- `pathMap` / `sessionTTL` / `rotateGrace` / `timeoutSeconds` / `logRotateDays` / qbit 连接 —— **立即生效**
+- `pathMap` / `sessionTTL` / `rotateGrace` / `timeoutSeconds` / `logRotateDays` / qbit 连接 —— **立即生效**（`allowIPv6` 与 `listen` 一样需重启）
 - `listen` —— 写进文件，但**需要重启进程**才生效；此时响应 `restartRequired=true`（程序不会自己重启）
 
 | 情况 | 状态码 | Body |
