@@ -183,6 +183,8 @@
   .dirchip{display:inline-flex;align-items:center;gap:4px;max-width:min(460px,62vw);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:5px 10px;border:1px solid var(--accent);border-radius:999px;font-size:12px;color:var(--fg);background:var(--chip-on-bg);cursor:pointer}
   .mini.on{color:var(--fg);border-color:var(--accent);background:var(--chip-on-bg)}
   .dirwrap{overflow:auto;max-height:42vh;background:var(--card);border:1px solid var(--line);border-radius:10px;margin:0 0 12px}
+  /* 目录多于 8 条时固定高度，避免长列表把页面撑高/观感不定；少于 8 条按内容自适应 */
+  .dirwrap.many{height:360px}
   /* 不用全局 table-layout:fixed：fixed 会把 8 列均分，宽屏下每列数百像素空白、表头与右对齐数字错位。
      改 auto 布局 + 数字列 width:1%（按内容收紧），剩余宽度全部给目录列。 */
   .dirtbl{table-layout:auto;min-width:760px}
@@ -193,7 +195,8 @@
   .dirtbl th:nth-child(3),.dirtbl td:nth-child(3),.dirtbl th:nth-child(4),.dirtbl td:nth-child(4),.dirtbl th:nth-child(8),.dirtbl td:nth-child(8){border-left:1px solid var(--line)}
   .dirrow{cursor:pointer}
   .dirrow:hover td{background:var(--chip-on-bg)}
-  .dpath{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;word-break:break-all;white-space:normal;min-width:220px}
+  .dirtbl td.dpath{max-width:0}
+  .dpath{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;white-space:nowrap;word-break:normal;overflow:hidden;text-overflow:ellipsis;min-width:220px}
   .dnum{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;width:1%}
   .c-ok{color:var(--ok)} .c-warn{color:var(--warn)} .c-bad{color:var(--bad)} .c-inc{color:var(--incomplete)}
   .dlbtn{display:inline-block;background:var(--btn-bg);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:7px 12px;font-size:13px;text-decoration:none;cursor:pointer}
@@ -1687,6 +1690,7 @@ function renderDirPanel(dirs){
   }
   if(!DIR_OPEN) return;
   const rows = (dirs || []).slice().sort((a,b) => ((DIR_CMP[DIR_SORT.key] || DIR_CMP.size)(a,b) || 0) * DIR_SORT.dir);
+  wrap.classList.toggle('many', rows.length > 8);
   $('#dirTbl').querySelectorAll('th[data-dsort]').forEach(th => {
     const on = th.dataset.dsort === DIR_SORT.key;
     th.classList.toggle('sorted', on);
@@ -1697,7 +1701,7 @@ function renderDirPanel(dirs){
     const name = d.dir || '—';
     const sel = (DIR_FILTER !== null && DIR_FILTER === d.dir);
     return '<tr class="dirrow" data-dir="'+escapeHtml(d.dir)+'" title="'+escapeHtml(t('dirRowTitle'))+'"'+(sel?' style="outline:2px solid var(--accent);outline-offset:-2px"':'')+'>'+
-      '<td class="dpath">'+escapeHtml(name)+'</td>'+
+      '<td class="dpath" title="'+escapeHtml(name)+'">'+escapeHtml(name)+'</td>'+
       '<td class="dnum">'+d.count+'</td>'+
       '<td class="dnum">'+fmt(d.size)+'</td>'+
       '<td class="dnum c-ok">'+d.ok+'</td>'+
