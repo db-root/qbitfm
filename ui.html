@@ -183,7 +183,7 @@
   .dirchip{display:inline-flex;align-items:center;gap:4px;max-width:min(460px,62vw);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:5px 10px;border:1px solid var(--accent);border-radius:999px;font-size:12px;color:var(--fg);background:var(--chip-on-bg);cursor:pointer}
   .mini.on{color:var(--fg);border-color:var(--accent);background:var(--chip-on-bg)}
   .dirwrap{overflow:auto;max-height:42vh;background:var(--card);border:1px solid var(--line);border-radius:10px;margin:0 0 12px}
-  /* 目录多于 8 条时固定高度，避免长列表把页面撑高/观感不定；少于 8 条按内容自适应 */
+  /* 目录多于 5 条时固定高度，避免长列表把页面撑高/观感不定；5 条以内按内容自适应 */
   .dirwrap.many{height:360px}
   /* 不用全局 table-layout:fixed：fixed 会把 8 列均分，宽屏下每列数百像素空白、表头与右对齐数字错位。
      改 auto 布局 + 数字列 width:1%（按内容收紧），剩余宽度全部给目录列。 */
@@ -1690,7 +1690,7 @@ function renderDirPanel(dirs){
   }
   if(!DIR_OPEN) return;
   const rows = (dirs || []).slice().sort((a,b) => ((DIR_CMP[DIR_SORT.key] || DIR_CMP.size)(a,b) || 0) * DIR_SORT.dir);
-  wrap.classList.toggle('many', rows.length > 8);
+  wrap.classList.toggle('many', rows.length > 5);
   $('#dirTbl').querySelectorAll('th[data-dsort]').forEach(th => {
     const on = th.dataset.dsort === DIR_SORT.key;
     th.classList.toggle('sorted', on);
