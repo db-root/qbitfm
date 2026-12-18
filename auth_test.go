@@ -734,7 +734,7 @@ func TestConfigGetExposesFileFields(t *testing.T) {
 	if v.PathMap["/vol2/1000/qbit"] != "/data/qbit" {
 		t.Fatalf("pathMap 回显不对：%v", v.PathMap)
 	}
-	if v.SessionTTL != "1h0m0s" || v.RotateGrace != "5m0s" || v.TimeoutSeconds != 15 {
+	if v.SessionTTL != "1h" || v.RotateGrace != "5m" || v.TimeoutSeconds != 15 {
 		t.Fatalf("TTL/超时回显不对：%+v", v)
 	}
 	if v.ConfigPath == "" || v.ConfigError != "" {

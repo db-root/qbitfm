@@ -112,8 +112,6 @@ type config struct {
 	rotateGrace time.Duration
 	// logRotateDays 是操作日志明文保留天数（默认 7，范围 1..30）；更早的按自然月压缩、总保留 30 天。
 	logRotateDays int
-	// allowIPv6 是否允许监听 IPv6（默认 false：只绑 IPv4，避免把服务暴露到公网 IPv6）。
-	allowIPv6 bool
 }
 
 var cfg config
@@ -323,7 +321,6 @@ type liveConfig struct {
 	rotateGrace   time.Duration
 	timeout       time.Duration
 	logRotateDays int
-	allowIPv6     bool
 	configFile    string
 	configError   string
 }
@@ -347,7 +344,6 @@ func liveNow() liveConfig {
 		rotateGrace:   cfg.rotateGrace,
 		timeout:       cfg.timeout,
 		logRotateDays: normalizedLogRotateDays(cfg.logRotateDays),
-		allowIPv6:     cfg.allowIPv6,
 		configFile:    cfg.configFile,
 		configError:   cfg.configError,
 	}
@@ -367,7 +363,6 @@ func applyLive(doc configDoc) {
 	cfg.rotateGrace = fresh.rotateGrace
 	cfg.timeout = fresh.timeout
 	cfg.logRotateDays = fresh.logRotateDays
-	cfg.allowIPv6 = fresh.allowIPv6
 }
 
 // qbitTimeout 是访问 qBittorrent 的单请求超时（来自配置文件的 timeoutSeconds）。
@@ -1245,7 +1240,6 @@ type configDoc struct {
 	RotateGrace    string      `json:"rotateGrace"`
 	TimeoutSeconds int         `json:"timeoutSeconds"`
 	LogRotateDays  int         `json:"logRotateDays"`
-	AllowIPv6      bool        `json:"allowIPv6"`
 }
 
 // configDocKeys 是配置文件认识的字段名，用来提示拼写错误（未知字段忽略但会告警）。
@@ -1259,7 +1253,8 @@ var configDocKeys = map[string]struct{}{
 	"rotateGrace":    {},
 	"timeoutSeconds": {},
 	"logRotateDays":  {},
-	"allowIPv6":      {},
+	// allowIPv6 是 0.8.6 早期版本短暂提供过的字段；现在固定只监听 IPv4，旧配置里出现它时忽略且不告警。
+	"allowIPv6": {},
 }
 
 // readConfigDoc 读配置文件：返回解析结果、未知字段列表与错误。
@@ -1359,7 +1354,6 @@ func configFromDoc(doc configDoc) (config, string) {
 			c.logRotateDays = doc.LogRotateDays
 		}
 	}
-	c.allowIPv6 = doc.AllowIPv6
 	return c, strings.Join(problems, "；")
 }
 
@@ -1386,11 +1380,10 @@ func (c config) docOf() configDoc {
 		QbitUser:       c.user,
 		QbitPass:       c.pass,
 		PathMap:        pm,
-		SessionTTL:     c.sessionTTL.String(),
-		RotateGrace:    c.rotateGrace.String(),
+		SessionTTL:     compactDuration(c.sessionTTL),
+		RotateGrace:    compactDuration(c.rotateGrace),
 		TimeoutSeconds: int(c.timeout / time.Second),
 		LogRotateDays:  normalizedLogRotateDays(c.logRotateDays),
-		AllowIPv6:      c.allowIPv6,
 	}
 }
 
@@ -1481,25 +1474,51 @@ func inContainer() bool {
 	return err == nil
 }
 
-// listenAddrFor 按 allowIPv6 决定实际监听方式：
-//   - allowIPv6=false（默认）：强制 tcp4；通配地址 "" / "::" 归一为 0.0.0.0，绝不监听 IPv6
-//   - allowIPv6=true：沿用 tcp（通配地址为 IPv4+IPv6 双栈）
-//
-// 飞牛应用商店审核要求默认关闭公网 IPv6 监听，IPv6 只能由用户显式开启。
-func listenAddrFor(addr string, allowIPv6 bool) (network, bind string, err error) {
+// compactDuration 把 time.Duration 格式化成配置文件里的紧凑写法：
+// 168h0m0s → 168h，10m0s → 10m，1h30m0s → 1h30m（去掉值为 0 的单位）。
+func compactDuration(d time.Duration) string {
+	if d == 0 {
+		return "0s"
+	}
+	neg := d < 0
+	if neg {
+		d = -d
+	}
+	var b strings.Builder
+	if neg {
+		b.WriteByte('-')
+	}
+	units := []struct {
+		name string
+		size time.Duration
+	}{
+		{"h", time.Hour}, {"m", time.Minute}, {"s", time.Second},
+		{"ms", time.Millisecond}, {"µs", time.Microsecond}, {"ns", time.Nanosecond},
+	}
+	for _, u := range units {
+		if d >= u.size {
+			v := d / u.size
+			d -= v * u.size
+			fmt.Fprintf(&b, "%d%s", v, u.name)
+		}
+	}
+	return b.String()
+}
+
+// listenAddrFor 决定实际监听方式：qbitFM 只监听 IPv4（tcp4），不提供 IPv6。
+// 通配地址 "" / "::" 归一为 0.0.0.0；显式 IPv6 地址直接报错并说明如何改。
+// 飞牛应用商店审核要求默认关闭公网 IPv6 监听；业务只服务本机/局域网 IPv4，无需 IPv6。
+func listenAddrFor(addr string) (network, bind string, err error) {
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
 		return "tcp4", addr, err
-	}
-	if allowIPv6 {
-		return "tcp", addr, nil
 	}
 	ip := net.ParseIP(host)
 	if host == "" || (ip != nil && ip.IsUnspecified()) {
 		return "tcp4", net.JoinHostPort("0.0.0.0", port), nil
 	}
 	if ip != nil && ip.To4() == nil {
-		return "", "", fmt.Errorf("监听地址 %q 是 IPv6，但 allowIPv6 未开启（默认只监听 IPv4；请改用 IPv4 地址，或在设置里开启 IPv6）", addr)
+		return "", "", fmt.Errorf("监听地址 %q 是 IPv6；qbitFM 仅监听 IPv4，请改用 IPv4 地址（如 0.0.0.0 或 127.0.0.1）", addr)
 	}
 	return "tcp4", addr, nil
 }
@@ -1547,7 +1566,6 @@ type connReq struct {
 	RotateGrace    *string      `json:"rotateGrace"`
 	TimeoutSeconds *int         `json:"timeoutSeconds"`
 	LogRotateDays  *int         `json:"logRotateDays"`
-	AllowIPv6      *bool        `json:"allowIPv6"`
 }
 
 // qbitTouched 报告请求体里是否带上了 qBittorrent 连接相关字段。
@@ -1563,7 +1581,7 @@ func (r connReq) qbitTouched() bool {
 func (r connReq) empty() bool {
 	return r.QbitURL == nil && r.QbitUser == nil && r.QbitPass == nil && r.ClearPass == nil &&
 		r.Listen == nil && r.PathMap == nil && r.SessionTTL == nil && r.RotateGrace == nil &&
-		r.TimeoutSeconds == nil && r.LogRotateDays == nil && r.AllowIPv6 == nil
+		r.TimeoutSeconds == nil && r.LogRotateDays == nil
 }
 
 // writeConfigFile 原子写配置文件：<path>.tmp → rename，权限固定 0600
@@ -2002,7 +2020,6 @@ type connView struct {
 	RotateGrace    string            `json:"rotateGrace"`
 	TimeoutSeconds int               `json:"timeoutSeconds"`
 	LogRotateDays  int               `json:"logRotateDays"`
-	AllowIPv6      bool              `json:"allowIPv6"`
 	AuthMode       string            `json:"authMode"`
 	TokenEnabled   bool              `json:"tokenEnabled"`
 	ConfigError    string            `json:"configError"`
@@ -2035,11 +2052,10 @@ func handleConfigGet(w http.ResponseWriter, r *http.Request) {
 		QbitUser:       live.user,
 		HasPass:        live.pass != "",
 		PathMap:        live.pathMap,
-		SessionTTL:     live.sessionTTL.String(),
-		RotateGrace:    live.rotateGrace.String(),
+		SessionTTL:     compactDuration(live.sessionTTL),
+		RotateGrace:    compactDuration(live.rotateGrace),
 		TimeoutSeconds: int(live.timeout / time.Second),
 		LogRotateDays:  live.logRotateDays,
-		AllowIPv6:      live.allowIPv6,
 		AuthMode:       authModeOf(live.user),
 		TokenEnabled:   currentToken() != "",
 		ConfigError:    live.configError,
@@ -2144,7 +2160,6 @@ func handleConfigSave(w http.ResponseWriter, r *http.Request) {
 		rotateGrace:   live.rotateGrace,
 		timeout:       live.timeout,
 		logRotateDays: live.logRotateDays,
-		allowIPv6:     live.allowIPv6,
 	}.docOf()
 	if req.QbitURL != nil {
 		rawURL, err := normalizeQbitURL(*req.QbitURL)
@@ -2186,9 +2201,6 @@ func handleConfigSave(w http.ResponseWriter, r *http.Request) {
 	if req.LogRotateDays != nil {
 		doc.LogRotateDays = *req.LogRotateDays
 	}
-	if req.AllowIPv6 != nil {
-		doc.AllowIPv6 = *req.AllowIPv6
-	}
 	// 界面提交的值要严格校验：写错就当场报错，绝不悄悄退回默认值。
 	if err := validateConfigDoc(doc); err != nil {
 		writeJSON(w, 400, map[string]string{"error": err.Error()})
@@ -2227,7 +2239,7 @@ func handleConfigSave(w http.ResponseWriter, r *http.Request) {
 		test = &tr
 	}
 	// listen 改了要重启才生效：如实告诉界面，绝不偷偷重启进程。
-	restart := doc.Listen != live.addr || doc.AllowIPv6 != live.allowIPv6
+	restart := doc.Listen != live.addr
 	writeJSON(w, 200, map[string]any{
 		"ok": 1, "saved": true, "applied": true,
 		"restartRequired": restart,
@@ -2679,7 +2691,7 @@ func main() {
 		log.Printf("访问令牌：未启用鉴权（生成失败）—— 请检查 %s 是否可写", tokenFilePath(configFile))
 	}
 	log.Printf("会话 Cookie：HttpOnly + SameSite=Strict，有效期 %s；HTTPS/反代 X-Forwarded-Proto: https 时自动加 Secure", sessionTTLOf())
-	network, bind, err := listenAddrFor(cfg.addr, cfg.allowIPv6)
+	network, bind, err := listenAddrFor(cfg.addr)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -2687,7 +2699,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	log.Printf("实际监听 %s（%s）", ln.Addr(), map[bool]string{true: "IPv4+IPv6", false: "仅 IPv4"}[cfg.allowIPv6])
+	log.Printf("实际监听 %s（仅 IPv4）", ln.Addr())
 	if err := http.Serve(ln, newMux()); err != nil {
 		log.Fatal(err)
 	}

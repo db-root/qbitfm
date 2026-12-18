@@ -471,10 +471,6 @@
           <div class="secHint" id="cfgListenLock" hidden data-i18n="cfgListenLocked"></div>
         </div>
         <div class="field">
-          <label class="chkline"><input type="checkbox" id="cfgIPv6"><span data-i18n="cfgIPv6Label">允许 IPv6 访问（默认关闭）</span></label>
-          <div class="secHint" data-i18n="cfgIPv6Hint">默认只监听 IPv4（0.0.0.0）。开启后会同时监听 IPv6（含公网 IPv6），可能将服务直接暴露到外网，请确认防火墙与访问令牌后再开启；改完需要重启进程才生效。</div>
-        </div>
-        <div class="field">
           <label for="cfgPathMap" data-i18n="cfgPathMapLabel">路径映射（每行一个 本地路径=容器内路径，留空=不映射）</label>
           <textarea id="cfgPathMap" rows="2" placeholder="/vol2/1000/qbit=/data/qbit" spellcheck="false"></textarea>
         </div>
@@ -487,7 +483,7 @@
           <input id="cfgGrace" type="text" placeholder="10m" autocomplete="off" spellcheck="false">
         </div>
         <div class="field">
-          <label for="cfgTimeout" data-i18n="cfgTimeoutLabel">访问 qBittorrent 超时（秒）</label>
+          <label for="cfgTimeout" data-i18n="cfgTimeoutLabel">访问 qBittorrent 超时（秒，只填数字）</label>
           <input id="cfgTimeout" type="number" min="1" max="3600" placeholder="30" autocomplete="off">
         </div>
         <div class="field">
@@ -785,14 +781,12 @@ const I18N = {
     cfgRO: '配置目录只读：{reason}。这里只能测试连接；要能保存，请给容器挂载一个可写目录（配置与令牌都写在它下面）。',
     cfgListenLabel: '监听地址（改完需要重启进程才生效）',
     cfgListenLocked: '飞牛应用商店版：端口由安装向导设置，应用内不可修改。',
-    cfgIPv6Label: '允许 IPv6 访问（默认关闭）',
-    cfgIPv6Hint: '默认只监听 IPv4（0.0.0.0）。开启后会同时监听 IPv6（含公网 IPv6），可能将服务直接暴露到外网，请确认防火墙与访问令牌后再开启；改完需要重启进程才生效。',
     cfgPathMapLabel: '路径映射（每行一个 本地路径=容器内路径，留空=不映射）',
     cfgTTLLabel: '会话有效期（例如 168h）',
     cfgGraceLabel: '旧令牌宽限期（例如 10m）',
-    cfgTimeoutLabel: '访问 qBittorrent 超时（秒）',
+    cfgTimeoutLabel: '访问 qBittorrent 超时（秒，只填数字）',
     cfgNeedListen: '监听地址不能为空，格式如 0.0.0.0:18099',
-    cfgNeedDuration: '有效期/宽限期要写成 168h、10m、30s 这种形式',
+    cfgNeedDuration: '会话有效期 / 旧令牌宽限期格式不对：请写成 168h、10m 或 1h30m 这类形式（访问超时直接填秒数）',
     cfgNeedTimeout: '超时需在 1..3600 秒之间',
     cfgRestartHint: '监听设置已改：重启进程后生效',
     cfgErrPrefix: '配置文件有问题：{msg}',
@@ -1029,14 +1023,12 @@ const I18N = {
     cfgRO: 'Config directory is read-only: {reason}. Only connection tests work here; to save, mount a writable directory (config and token both live there).',
     cfgListenLabel: 'Listen address (needs a restart to take effect)',
     cfgListenLocked: 'fnOS App Store build: the port is set by the install wizard and cannot be changed here.',
-    cfgIPv6Label: 'Allow IPv6 access (disabled by default)',
-    cfgIPv6Hint: 'By default only IPv4 (0.0.0.0) is listened on. Enabling this also listens on IPv6 (including public IPv6), which may expose the service directly to the internet — make sure your firewall and access token are in place first. Restart the process to apply.',
     cfgPathMapLabel: 'Path map (one "local=remote" per line, empty = no mapping)',
     cfgTTLLabel: 'Session TTL (e.g. 168h)',
     cfgGraceLabel: 'Old-token grace (e.g. 10m)',
-    cfgTimeoutLabel: 'qBittorrent request timeout (seconds)',
+    cfgTimeoutLabel: 'qBittorrent request timeout (seconds, numbers only)',
     cfgNeedListen: 'Listen address is required, e.g. 0.0.0.0:18099',
-    cfgNeedDuration: 'Use a duration like 168h, 10m or 30s',
+    cfgNeedDuration: 'Session TTL / old-token grace format is invalid: use 168h, 10m or 1h30m (the timeout field takes plain seconds)',
     cfgNeedTimeout: 'Timeout must be between 1 and 3600 seconds',
     cfgRestartHint: 'Listen settings changed: restart the process to apply',
     cfgErrPrefix: 'Config file problem: {msg}',
@@ -2435,7 +2427,6 @@ function fillCfg(c){
   $('#cfgClear').checked = false;
   $('#cfgPath').textContent = c.configPath || '-';
   $('#cfgListen').value = c.listen || '';
-  if($('#cfgIPv6')) $('#cfgIPv6').checked = !!c.allowIPv6;
   $('#cfgPathMap').value = pmToLines(c.pathMap);
   $('#cfgTTL').value = c.sessionTTL || '';
   $('#cfgGrace').value = c.rotateGrace || '';
@@ -2449,7 +2440,7 @@ function fillCfg(c){
   $('#cfgToken').textContent = c.tokenEnabled ? t('cfgTokenOn') : t('cfgTokenOff');
   fillTokenMeta();
   const ro = !c.canWrite;
-  ['#cfgUrl', '#cfgUser', '#cfgPass', '#cfgClear', '#cfgListen', '#cfgIPv6', '#cfgPathMap', '#cfgTTL', '#cfgGrace', '#cfgTimeout', '#cfgLogDays'].forEach(s => { $(s).disabled = ro; });
+  ['#cfgUrl', '#cfgUser', '#cfgPass', '#cfgClear', '#cfgListen', '#cfgPathMap', '#cfgTTL', '#cfgGrace', '#cfgTimeout', '#cfgLogDays'].forEach(s => { $(s).disabled = ro; });
   const listenLocked = !!c.listenLocked;
   const ll = $('#cfgListenLock');
   if(ll){ ll.hidden = !listenLocked; ll.textContent = listenLocked ? t('cfgListenLocked') : ''; }
@@ -2536,7 +2527,8 @@ function linesToPm(text){
   return out;
 }
 
-const DUR_RE = /^\d+(\.\d+)?(ns|us|µs|ms|s|m|h)$/;
+// 接受 Go 风格时长（可多段，如 168h、10m、1h30m、30s），与后端 time.ParseDuration 对齐。
+const DUR_RE = /^(?:\d+(?:\.\d+)?(?:ns|us|µs|ms|s|m|h))+$/;
 
 // 两个载荷分别对应两个区块：只发自己那组的字段（后端是部分更新，没给的保持不变）。
 function svcPayload(){
@@ -2546,8 +2538,7 @@ function svcPayload(){
     sessionTTL: $('#cfgTTL').value.trim(),
     rotateGrace: $('#cfgGrace').value.trim(),
     timeoutSeconds: parseInt($('#cfgTimeout').value, 10),
-    logRotateDays: parseInt($('#cfgLogDays').value, 10),
-    allowIPv6: !!($('#cfgIPv6') && $('#cfgIPv6').checked)
+    logRotateDays: parseInt($('#cfgLogDays').value, 10)
   };
 }
 
