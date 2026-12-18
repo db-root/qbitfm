@@ -182,12 +182,18 @@
   .dirchip{display:inline-flex;align-items:center;gap:4px;max-width:min(460px,62vw);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:5px 10px;border:1px solid var(--accent);border-radius:999px;font-size:12px;color:var(--fg);background:var(--chip-on-bg);cursor:pointer}
   .mini.on{color:var(--fg);border-color:var(--accent);background:var(--chip-on-bg)}
   .dirwrap{overflow:auto;max-height:42vh;background:var(--card);border:1px solid var(--line);border-radius:10px;margin:0 0 12px}
-  .dirtbl{min-width:760px}
+  /* 不用全局 table-layout:fixed：fixed 会把 8 列均分，宽屏下每列数百像素空白、表头与右对齐数字错位。
+     改 auto 布局 + 数字列 width:1%（按内容收紧），剩余宽度全部给目录列。 */
+  .dirtbl{table-layout:auto;min-width:760px}
   .dirtbl td{padding:7px 10px}
+  .dirtbl th{padding:7px 10px}
+  .dirtbl th.sortable{padding-right:10px}
+  .dirtbl th:not(:first-child){text-align:right}
+  .dirtbl th:nth-child(3),.dirtbl td:nth-child(3),.dirtbl th:nth-child(4),.dirtbl td:nth-child(4),.dirtbl th:nth-child(8),.dirtbl td:nth-child(8){border-left:1px solid var(--line)}
   .dirrow{cursor:pointer}
   .dirrow:hover td{background:var(--chip-on-bg)}
-  .dpath{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;word-break:break-all;white-space:normal}
-  .dnum{text-align:right;font-variant-numeric:tabular-nums}
+  .dpath{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;word-break:break-all;white-space:normal;min-width:220px}
+  .dnum{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;width:1%}
   .c-ok{color:var(--ok)} .c-warn{color:var(--warn)} .c-bad{color:var(--bad)} .c-inc{color:var(--incomplete)}
   .dlbtn{display:inline-block;background:var(--btn-bg);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:7px 12px;font-size:13px;text-decoration:none;cursor:pointer}
   .dlbtn:hover{border-color:var(--btn-bd-h);background:var(--btn-bg-h)}
@@ -365,13 +371,13 @@
     <table id="dirTbl" class="dirtbl">
       <thead><tr>
         <th class="sortable" data-dsort="dir" aria-sort="none" tabindex="0"><span class="lbl" data-i18n="colDir">目录</span><span class="sort-ind" aria-hidden="true"></span></th>
-        <th class="sortable" data-dsort="count" aria-sort="none" tabindex="0"><span class="lbl" data-i18n="colTCount">种子数</span><span class="sort-ind" aria-hidden="true"></span></th>
-        <th class="sortable" data-dsort="size" aria-sort="none" tabindex="0"><span class="lbl" data-i18n="colTSize">总体积</span><span class="sort-ind" aria-hidden="true"></span></th>
-        <th class="sortable" data-dsort="ok" aria-sort="none" tabindex="0"><span class="lbl" data-i18n="colTOk">完好</span><span class="sort-ind" aria-hidden="true"></span></th>
-        <th class="sortable" data-dsort="partial" aria-sort="none" tabindex="0"><span class="lbl" data-i18n="colTPartial">部分缺失</span><span class="sort-ind" aria-hidden="true"></span></th>
-        <th class="sortable" data-dsort="zombie" aria-sort="none" tabindex="0"><span class="lbl" data-i18n="colTZombie">整包缺失</span><span class="sort-ind" aria-hidden="true"></span></th>
-        <th class="sortable" data-dsort="incomplete" aria-sort="none" tabindex="0"><span class="lbl" data-i18n="colTIncomplete">未下完</span><span class="sort-ind" aria-hidden="true"></span></th>
-        <th class="sortable" data-dsort="miss" aria-sort="none" tabindex="0"><span class="lbl" data-i18n="colTMiss">缺失体积</span><span class="sort-ind" aria-hidden="true"></span></th>
+        <th class="sortable dnum" data-dsort="count" aria-sort="none" tabindex="0"><span class="lbl" data-i18n="colTCount">种子数</span><span class="sort-ind" aria-hidden="true"></span></th>
+        <th class="sortable dnum" data-dsort="size" aria-sort="none" tabindex="0"><span class="lbl" data-i18n="colTSize">总体积</span><span class="sort-ind" aria-hidden="true"></span></th>
+        <th class="sortable dnum" data-dsort="ok" aria-sort="none" tabindex="0"><span class="lbl" data-i18n="colTOk">完好</span><span class="sort-ind" aria-hidden="true"></span></th>
+        <th class="sortable dnum" data-dsort="partial" aria-sort="none" tabindex="0"><span class="lbl" data-i18n="colTPartial">部分缺失</span><span class="sort-ind" aria-hidden="true"></span></th>
+        <th class="sortable dnum" data-dsort="zombie" aria-sort="none" tabindex="0"><span class="lbl" data-i18n="colTZombie">整包缺失</span><span class="sort-ind" aria-hidden="true"></span></th>
+        <th class="sortable dnum" data-dsort="incomplete" aria-sort="none" tabindex="0"><span class="lbl" data-i18n="colTIncomplete">未下完</span><span class="sort-ind" aria-hidden="true"></span></th>
+        <th class="sortable dnum" data-dsort="miss" aria-sort="none" tabindex="0"><span class="lbl" data-i18n="colTMiss">缺失体积</span><span class="sort-ind" aria-hidden="true"></span></th>
       </tr></thead>
       <tbody id="dirRows"></tbody>
     </table>
