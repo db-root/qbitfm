@@ -1681,11 +1681,14 @@ var weakTokens = map[string]bool{
 	"qbitfm": true, "qbitfm123": true, "abcdefghijklmnop": true,
 }
 
-// validateNewToken 只做「结构合法性」检查；空字符串表示「自动生成」，由调用方处理。
-// 长度与强度**不做硬性限制**（用户要求：想用短令牌也行），弱令牌只在响应里提示、不拦截。
+// validateNewToken 校验新令牌的结构合法性；空字符串表示「自动生成」，由调用方处理。
+// 长度硬性要求 4–32 个可见 ASCII 字符（与安装向导、前端校验一致）；弱令牌仍只提示不拦截。
 func validateNewToken(tok, current string) error {
 	if tok == "" {
 		return nil
+	}
+	if len(tok) < 4 || len(tok) > 32 {
+		return fmt.Errorf("新令牌长度需在 4–32 个字符之间")
 	}
 	if tok != strings.TrimSpace(tok) {
 		return fmt.Errorf("新令牌不能以空白字符开头或结尾")
@@ -2665,14 +2668,13 @@ func main() {
 	// 自动生成的令牌要打得显眼：这正是「上架后用户怎么进来」的唯一入口。
 	switch {
 	case strings.HasPrefix(cfg.tokenSource, "generated:"):
-		log.Printf("访问令牌（自动生成，已保存至 %s，重启/升级不变）：%s", tokenFilePath(configFile), cfg.token)
-		log.Printf("首次访问：http://<本机IP>:<端口>/?token=<上面的令牌>（只用于一次性引导，会立刻跳转到不含令牌的地址）")
+		log.Printf("访问令牌（自动生成，已保存至 %s，重启/升级不变；请用 -print-token 查看，不在日志中显示）", tokenFilePath(configFile))
+		log.Printf("首次访问：http://<本机IP>:<端口>/?token=<令牌>（只用于一次性引导，会立刻跳转到不含令牌的地址）")
 		log.Printf("也可以在页面登录框直接粘贴令牌；CLI 请用 -H 'X-Token: <令牌>'")
 	case cfg.tokenSource == "generated-temp":
-		log.Printf("访问令牌（自动生成，未能落盘，重启后会变）：%s", cfg.token)
-		log.Printf("建议把配置文件放到可写目录（-config 指过去），令牌文件会生成在它旁边")
+		log.Printf("访问令牌（自动生成，未能落盘，重启后会变）：未在日志中显示；建议把配置文件放到可写目录（-config 指过去）")
 	case strings.HasPrefix(cfg.tokenSource, "file:"):
-		log.Printf("访问令牌（读取自 %s）：%s", tokenFilePath(configFile), cfg.token)
+		log.Printf("访问令牌（读取自 %s，不在日志中显示）", tokenFilePath(configFile))
 	case cfg.tokenSource == "none":
 		log.Printf("访问令牌：未启用鉴权（生成失败）—— 请检查 %s 是否可写", tokenFilePath(configFile))
 	}

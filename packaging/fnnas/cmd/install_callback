@@ -23,17 +23,24 @@ if [ -n "${wizard_port:-}" ]; then
 	fi
 fi
 
-# 可选：安装向导里填写的访问令牌（留空则首次启动自动生成）
-if [ -n "${wizard_token:-}" ]; then
-	if [ ! -f "$TOKEN_FILE" ]; then
-		umask 077
-		printf '%s' "$wizard_token" > "$TOKEN_FILE"
-		chmod 600 "$TOKEN_FILE" 2>/dev/null || true
-		unset wizard_token
-		echo "已写入安装向导设置的访问令牌：$TOKEN_FILE"
-	fi
-	unset wizard_token
+# 必填：安装向导里填写的访问令牌（4–32 个可见 ASCII 字符）
+if [ -z "${wizard_token:-}" ]; then
+	echo "访问令牌不能为空：请在安装向导填写 4–32 个可见字符的访问令牌" > "${TRIM_TEMP_LOGFILE:-/dev/null}" 2>/dev/null || true
+	echo "访问令牌不能为空：请在安装向导填写 4–32 个可见字符的访问令牌" >&2
+	exit 1
 fi
+if ! printf '%s' "$wizard_token" | LC_ALL=C grep -Eq '^[!-~]{4,32}$'; then
+	echo "访问令牌需为 4–32 个可见 ASCII 字符（不含空格）" > "${TRIM_TEMP_LOGFILE:-/dev/null}" 2>/dev/null || true
+	echo "访问令牌需为 4–32 个可见 ASCII 字符（不含空格）" >&2
+	exit 1
+fi
+if [ ! -f "$TOKEN_FILE" ]; then
+	umask 077
+	printf '%s' "$wizard_token" > "$TOKEN_FILE"
+	chmod 600 "$TOKEN_FILE" 2>/dev/null || true
+	echo "已写入安装向导设置的访问令牌：$TOKEN_FILE"
+fi
+unset wizard_token
 
 ensure_default_config
 echo "qbitFM 安装完成。请到 应用设置 → 授权目录 添加 qBittorrent 下载目录。"

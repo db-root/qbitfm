@@ -511,13 +511,15 @@ func TestValidateNewToken(t *testing.T) {
 	}{
 		{"空=自动生成", "", true},
 		{"16 位随机", "a1b2c3d4e5f60718", true},
-		{"128 位", strings.Repeat("a1", 64), true},
-		// 长度与强度不再限制：短令牌、纯数字、常见弱值都允许（只提示）
+		{"4 位下限", "a1b2", true},
+		{"32 位上限", strings.Repeat("a1", 16), true},
+		// 长度硬性 4–32；弱令牌仍只提示不拦截
 		{"9 位短令牌", "abc123xyz", true},
-		{"3 位极短", "a1b", true},
+		{"3 位过短", "a1b", false},
 		{"纯数字", "1234567890123456", true},
 		{"弱令牌", "password1234567890", true},
-		{"超长 200 位", strings.Repeat("a1", 100), true},
+		{"33 位过长", strings.Repeat("a1", 16) + "b", false},
+		{"超长 200 位", strings.Repeat("a1", 100), false},
 		{"与当前相同", "current-token-123456", false},
 		{"带空格", "a1b2c3d4e5f60718 9", false},
 		{"中文", "a1b2c3d4e5f60718中文", false},

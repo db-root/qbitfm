@@ -408,7 +408,7 @@ qbitfm -print-token                          # 二进制 / systemd
 docker exec qbitfm /qbitfm -print-token      # Docker（容器名按实际替换）
 ```
 
-> 未登录时登录框会提示令牌文件位置与启动日志（二进制/Docker 形态还会给出取令牌命令；飞牛商店版不提供命令，令牌由安装向导设置或首启日志生成）。
+> 未登录时登录框会提示令牌文件位置（二进制/Docker 形态还会给出取令牌命令；飞牛商店版令牌在安装向导中必填，长度 4–32 个字符）。
 > 容器镜像基于 `FROM scratch`，**没有 shell**：只能 `docker exec <容器> /qbitfm …`，`docker exec -it … sh` 会失败。
 
 完整响应结构见 [`docs/API.md`](docs/API.md)；鉴权/会话/轮换与威胁模型见 [`docs/AUTH.md`](docs/AUTH.md)。

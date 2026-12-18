@@ -540,8 +540,8 @@
             <input id="rotCur" type="password" autocomplete="current-password" placeholder="当前令牌" data-i18n-ph="rotCurPh">
           </div>
           <div class="field">
-            <label for="rotNew" data-i18n="rotNewLabel">新令牌（留空 = 自动生成 32 位；短令牌也能用，只是更易被猜中）</label>
-            <input id="rotNew" type="text" autocomplete="off" spellcheck="false" placeholder="留空自动生成" data-i18n-ph="rotNewPh">
+            <label for="rotNew" data-i18n="rotNewLabel">新令牌（留空 = 自动生成 32 位；手动填写需 4–32 个字符）</label>
+            <input id="rotNew" type="text" autocomplete="off" spellcheck="false" maxlength="32" placeholder="留空自动生成" data-i18n-ph="rotNewPh">
           </div>
           <div class="res" id="rotRes"></div>
           <div id="rotOnce" class="once" hidden>
@@ -764,7 +764,8 @@ const I18N = {
     rotTitle: '轮换访问令牌',
     rotCurLabel: '当前令牌（二次确认）',
     rotCurPh: '当前令牌',
-    rotNewLabel: '新令牌（留空 = 自动生成 32 位；短令牌也能用，只是更易被猜中）',
+    rotNewLabel: '新令牌（留空 = 自动生成 32 位；手动填写需 4–32 个字符）',
+    rotNeedLen: '新令牌长度需在 4–32 个字符之间',
     rotNewPh: '留空自动生成',
     rotBtn: '轮换令牌',
     rotBusy: '轮换中…',
@@ -1007,7 +1008,8 @@ const I18N = {
     rotTitle: 'Rotate access token',
     rotCurLabel: 'Current token (re-authentication)',
     rotCurPh: 'Current token',
-    rotNewLabel: 'New token (empty = auto-generated 32 chars; short tokens work but are easier to guess)',
+    rotNewLabel: 'New token (empty = auto-generated 32 chars; manual input must be 4–32 characters)',
+    rotNeedLen: 'New token must be 4–32 characters long',
     rotNewPh: 'Leave empty to auto-generate',
     rotBtn: 'Rotate token',
     rotBusy: 'Rotating…',
@@ -2482,6 +2484,7 @@ async function rotateToken(){
   const cur = $('#rotCur').value;
   const next = $('#rotNew').value.trim();
   if(!cur){ $('#rotRes').className = 'res bad'; $('#rotRes').textContent = t('rotNeedCur'); return; }
+  if(next && (next.length < 4 || next.length > 32)){ $('#rotRes').className = 'res bad'; $('#rotRes').textContent = t('rotNeedLen'); return; }
   $('#rotBtn').disabled = true;
   // 每次轮换都先清掉上一次的明文，避免旧值被误当成新令牌
   $('#rotOnce').hidden = true;

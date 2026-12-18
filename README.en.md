@@ -267,7 +267,7 @@ qbitfm -print-token                          # binary / systemd
 docker exec qbitfm /qbitfm -print-token      # Docker (replace the container name)
 ```
 
-> Not signed in? The sign-in dialog shows the token file path and startup log (binary/Docker builds also show the command to print it; the fnOS App Store build has no such command — set the token in the install wizard or read it from the first-run log).
+> Not signed in? The sign-in dialog shows the token file path (binary/Docker builds also show the command to print it; in the fnOS App Store build the token is required in the install wizard, 4–32 characters).
 > The container image is built `FROM scratch` — there is **no shell**, so use `docker exec <container> /qbitfm …`, never `docker exec -it … sh`.
 
 Full response schema: [`docs/API.md`](docs/API.md) (Chinese).
@@ -277,7 +277,7 @@ Full response schema: [`docs/API.md`](docs/API.md) (Chinese).
 ## Security
 
 - Listen on your LAN only, or put it behind a reverse proxy with HTTPS and authentication
-- **Auth is on by default**: a token is generated on first start, persisted to `<config dir>/token` (0600) and printed to the startup log; there is no env-var switch. Write your own fixed value into `token` if you need one. The UI can delete torrents; even though files are kept by default, that is still a destructive operation
+- **Auth is on by default**: a token is generated on first start and persisted to `<config dir>/token` (0600); the startup log only shows its source, not the token value (use `-print-token` to read it). There is no env-var switch. Write your own fixed value into `token` if you need one. The UI can delete torrents; even though files are kept by default, that is still a destructive operation
 - **Token rotation**: Settings offers "Rotate access token" — re-authenticate with the current token, optionally auto-generate the new one. The new token is shown **once**, the old one stays valid for 10 minutes (`rotateGrace`), and the current browser is re-issued a session cookie (you are not logged out). There is **no** "disable auth" switch
 - Mount data volumes **read-only**; this tool never deletes files itself — with `deleteFiles=true` qBittorrent performs the deletion under its own process permissions
 - If you must expose it publicly, terminate TLS in front of it, forward `X-Forwarded-Proto: https` (so the cookie gets `Secure`) and keep the token out of logs, browser history and chat messages
