@@ -192,12 +192,18 @@
   .dirtbl th{padding:7px 10px}
   .dirtbl th.sortable{padding-right:10px}
   .dirtbl th:not(:first-child){text-align:right}
+  .dirtbl th,.dirtbl td{vertical-align:middle}
   .dirtbl th:nth-child(3),.dirtbl td:nth-child(3),.dirtbl th:nth-child(4),.dirtbl td:nth-child(4),.dirtbl th:nth-child(8),.dirtbl td:nth-child(8){border-left:1px solid var(--line)}
   .dirrow{cursor:pointer}
   .dirrow:hover td{background:var(--chip-on-bg)}
   .dirtbl td.dpath{max-width:0}
   .dpath{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;white-space:nowrap;word-break:normal;overflow:hidden;text-overflow:ellipsis;min-width:220px}
   .dnum{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;width:1%}
+  .dirtbl th.dnum:nth-child(2),.dirtbl td.dnum:nth-child(2),
+  .dirtbl th.dnum:nth-child(4),.dirtbl td.dnum:nth-child(4),
+  .dirtbl th.dnum:nth-child(5),.dirtbl td.dnum:nth-child(5),
+  .dirtbl th.dnum:nth-child(6),.dirtbl td.dnum:nth-child(6),
+  .dirtbl th.dnum:nth-child(7),.dirtbl td.dnum:nth-child(7){text-align:center;width:76px}
   .c-ok{color:var(--ok)} .c-warn{color:var(--warn)} .c-bad{color:var(--bad)} .c-inc{color:var(--incomplete)}
   .dlbtn{display:inline-block;background:var(--btn-bg);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:7px 12px;font-size:13px;text-decoration:none;cursor:pointer}
   .dlbtn:hover{border-color:var(--btn-bd-h);background:var(--btn-bg-h)}
