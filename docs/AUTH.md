@@ -90,7 +90,7 @@ X-Requested-With: qbitfm
 流程与约束：
 
 1. **re-auth**：必须输入当前令牌；错误 403（`code=reauth_failed`），并计入限速；
-2. **新令牌**：留空则自动生成 32 位十六进制；手填**不限长度与字符集**（可见 ASCII 即可，不能与当前相同）。短令牌/纯数字/常见弱值**可以正常使用**，轮换响应会带 `warning` 字段给出强度提示，界面把它显示为黄色提醒——只提示、不拦截；
+2. **新令牌**：留空则自动生成 32 位十六进制；手填需为 **4–32 个可见 ASCII 字符**（不含空白，不能与当前相同）。纯数字/常见弱值仍可正常使用，轮换响应会带 `warning` 字段给出强度提示，界面把它显示为黄色提醒——只提示、不拦截；
 3. **原子写**：写到与配置文件同目录的 `token`（`0600`，`.tmp` + rename）；
 4. **宽限期**：旧令牌保留 10 分钟（配置文件的 `rotateGrace` 可调；内存实现，重启即失效），方便其它浏览器/书签过渡；
 5. **不踢自己**：响应里立即为当前浏览器换发新会话 Cookie；
@@ -119,16 +119,16 @@ qbitfm -rotate-token
 
 | 形态 | 配置文件 | 令牌文件 | 首次怎么拿到 | 怎么轮换 |
 |---|---|---|---|---|
-| 二进制 / systemd | `$XDG_CONFIG_HOME/qbitfm/config.json` 或 `~/.config/qbitfm/config.json`（可用 `-config` 改） | 同目录 `token`（如 `~/.config/qbitfm/token`） | 启动日志里自动生成的令牌；或 `qbitfm -print-token` | 界面「设置 → 轮换访问令牌」；或 `qbitfm -rotate-token` + 重启 |
+| 二进制 / systemd | `$XDG_CONFIG_HOME/qbitfm/config.json` 或 `~/.config/qbitfm/config.json`（可用 `-config` 改） | 同目录 `token`（如 `~/.config/qbitfm/token`） | `qbitfm -print-token`（日志不再打印令牌） | 界面「设置 → 轮换访问令牌」；或 `qbitfm -rotate-token` + 重启 |
 | Docker（`read_only` + `/config` 卷） | `/config/qbitfm.json` | `/config/token` | `docker logs qbitfm`；或 `docker exec qbitfm /qbitfm -print-token` | 界面轮换（推荐）；或 `docker exec qbitfm /qbitfm -rotate-token` 后重启容器 |
-| 飞牛 FPK | `/var/apps/qbitfm/etc/qbitfm.json`（`etc` → `/vol1/@appconf/qbitfm`） | `/var/apps/qbitfm/etc/token`（落在 `@appconf`，升级保留） | 应用日志 `@appdata/logs/qbitfm.log`（首启自动生成的令牌会打印一次）；或 `-print-token` | 界面轮换；或 `-rotate-token` + 重启应用 |
+| 飞牛 FPK | `/var/apps/qbitfm/etc/qbitfm.json`（`etc` → `/vol1/@appconf/qbitfm`） | `/var/apps/qbitfm/etc/token`（落在 `@appconf`，升级保留） | 安装向导中填写（必填，4–32 字符）；之后可用 `-print-token` | 界面轮换；或 `-rotate-token` + 重启应用 |
 
-> 首次安装必须**打印一次**令牌到启动日志：FPK 用户不会 ssh，只会在应用日志/界面里看。登录框也会按来源提示路径（文件来源直接显示实际 `tokenPath`）。
+> 启动日志只打印令牌来源（文件路径），**不打印令牌明文**；FPK 的令牌在安装向导中必填，Docker/二进制可用 `-print-token` 读取。登录框也会按来源提示路径（文件来源直接显示实际 `tokenPath`）。
 
 ### 找回令牌（丢了令牌的救急顺序）
 
 1. 试 `-print-token`（打印令牌文件里的值；容器里用 `docker exec qbitfm /qbitfm -print-token`，FPK 用 `/var/apps/qbitfm/cmd/token`）——能在服务器上执行它的人本来就能读到令牌文件，自助取回比把令牌塞进 URL 安全；
-2. 看启动日志：`docker logs qbitfm` / `journalctl -u qbitfm` / FPK 的 `@appdata/logs/qbitfm.log`；
+2. 看启动日志的令牌来源提示（日志不再打印令牌值）；
 3. 都不行就用 `-rotate-token` 生成新令牌并重启（旧会话/旧令牌全部作废）。
 
 ## 8. 已知限制

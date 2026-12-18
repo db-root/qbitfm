@@ -339,7 +339,7 @@ go run . -config /tmp/qbitfm-dev.json
    chmod 600 config/token
    ```
 
-   没设过 `TOKEN` 的老部署什么都不用做：启动时会自动生成并打印在日志里。
+   没设过 `TOKEN` 的老部署什么都不用做：启动时会自动生成并写入 `token` 文件（用 `qbitfm -print-token` 查看，日志不再打印令牌明文）。
 
 3. **删掉环境变量**（这是重点：留着它们不但没用，还会让人误以为还在生效）：
    - Docker Compose：删掉整个 `environment:` 段，只保留 `volumes`（要含 `./config:/config`）
