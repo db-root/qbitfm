@@ -1,7 +1,7 @@
 name: docker
 
-# 打 tag 时构建多架构镜像并推到 ghcr.io/<owner>/qbitfm
-# 也可在 Actions 页面手动触发（workflow_dispatch），此时只会打 sha tag
+# 打 tag（v*.*.*）时构建多架构镜像并双推：Docker Hub + ghcr.io
+# 也可在 Actions 页面手动触发（workflow_dispatch）：只打 sha-<commit> 标签，不动 latest
 on:
   push:
     tags:
@@ -11,11 +11,6 @@ on:
 permissions:
   contents: read
   packages: write
-
-env:
-  REGISTRY: ghcr.io
-  # 镜像名跟随仓库：github.com/<owner>/qbitfm -> ghcr.io/<owner>/qbitfm
-  IMAGE_NAME: ${{ github.repository }}
 
 jobs:
   publish:
@@ -29,29 +24,40 @@ jobs:
       - name: 设置 buildx
         uses: docker/setup-buildx-action@v3
 
+      - name: 登录 Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
       - name: 登录 ghcr.io
         uses: docker/login-action@v3
         with:
-          registry: ${{ env.REGISTRY }}
+          registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: 计算版本号（去掉 v 前缀）
+      - name: 计算版本号
         id: ver
         run: |
           set -eu
-          ref="${{ github.ref_name }}"
-          echo "version=${ref#v}" >> "$GITHUB_OUTPUT"
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=$(git rev-parse --short=7 HEAD)" >> "$GITHUB_OUTPUT"
+          fi
 
-      - name: 镜像 tags（semver：1.2.3 / 1.2 / latest）
+      - name: 镜像标签（Docker Hub + ghcr.io）
         id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          images: |
+            bin12121/qbitfm
+            ghcr.io/${{ github.repository }}
           tags: |
             type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') }}
+            type=raw,value=latest,enable=${{ github.ref_type == 'tag' }}
+            type=sha,prefix=sha-,format=short,enable=${{ github.ref_type != 'tag' }}
 
       - name: 构建并推送（linux/amd64 + linux/arm64）
         uses: docker/build-push-action@v6
@@ -60,9 +66,13 @@ jobs:
           file: ./Dockerfile
           platforms: linux/amd64,linux/arm64
           push: true
+          # 必须关掉：否则推上去是带 attestation 的 OCI index，下游 manifest 工具会报错
+          provenance: false
+          sbom: false
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
             VERSION=${{ steps.ver.outputs.version }}
+            COMMIT=${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max

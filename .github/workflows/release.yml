@@ -93,10 +93,11 @@ jobs:
           sha256sum * > checksums.txt
           cat checksums.txt
 
-      - name: 上传到 GitHub Release
+      # 只自动上传构建产物；Release 正文（notes）按规范人工撰写后手动发布
+      - name: 上传到 GitHub Release（草稿）
         uses: softprops/action-gh-release@v2
         with:
           files: dist/*
-          generate_release_notes: true
-          draft: false
+          generate_release_notes: false
+          draft: true
           fail_on_unmatched_files: true
