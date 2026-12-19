@@ -55,9 +55,11 @@ jobs:
           mkdir -p "/tmp/qbit-fixture/vol2/1000/qbit/电影/电影A.2024.1080p"
           mkdir -p "/tmp/qbit-fixture/vol2/1000/qbit/电视剧/缺一集.2025.S01"
           mkdir -p "/tmp/qbit-fixture/vol2/1000/qbit/电视剧/正常剧.E01"
+          mkdir -p "/tmp/qbit-fixture/vol2/1000/qbit/其他/散装种子.2026"
           touch "/tmp/qbit-fixture/vol2/1000/qbit/电影/电影A.2024.1080p/a.mp4"
           touch "/tmp/qbit-fixture/vol2/1000/qbit/电视剧/缺一集.2025.S01/e1.mkv"
           touch "/tmp/qbit-fixture/vol2/1000/qbit/电视剧/正常剧.E01/x.mp4"
+          touch "/tmp/qbit-fixture/vol2/1000/qbit/其他/散装种子.2026/e.mp4"
 
           # 配置只有一个来源：配置文件 + 令牌文件（环境变量一律不读）
           mkdir -p /tmp/qbitfm-ci
@@ -95,8 +97,8 @@ jobs:
           import json, sys
           d = json.load(open('/tmp/audit.json'))
           assert 'error' not in d, d.get('error')
-          assert d['total'] == 4, d['total']
-          assert d['ok'] == 2 and d['partial'] == 1 and d['zombie'] == 1, (d['ok'], d['partial'], d['zombie'])
+          assert d['total'] == 5, d['total']
+          assert d['ok'] == 3 and d['partial'] == 1 and d['zombie'] == 1, (d['ok'], d['partial'], d['zombie'])
           assert d['zombieBytes'] > 0, d['zombieBytes']
           print('冒烟通过:', {k: d[k] for k in ('total', 'ok', 'partial', 'zombie', 'zombieBytes')})
           PY
