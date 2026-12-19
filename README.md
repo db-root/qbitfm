@@ -228,11 +228,13 @@ docker exec qbitfm /qbitfm -print-token
 >
 > 所以最省事的做法是**挂父目录**（`- /vol2:/vol2:ro`）：qbit 里有几个下载目录都能覆盖，不用逐个加。只挂 `/vol2/1000/qbit` 的话，qbit 里存在别处的种子（比如 `/vol2/1000/downloads`）就会被误判。
 
-如果容器内路径与 qbit 报告的不一致（例如想挂到 `/data`），用配置文件里的 `pathMap` 转换：
+如果 qBittorrent 上报的路径和 qbitFM 本机看到的路径不一致（例如 qbit 在容器里把下载目录挂成 `/downloads`，而 qbitFM 在宿主机上看到的是 `/vol1/1000/qbittorrent/downloads`），用配置文件里的 `pathMap` 转换。写法和 docker-compose 的卷挂载一致：**本地路径 = 容器内（qBittorrent 上报的）路径**：
 
 ```json
-{ "pathMap": {"/vol2/1000/qbit": "/data/qbit"} }
+{ "pathMap": {"/vol1/1000/qbittorrent/downloads": "/downloads"} }
 ```
+
+> 0.8.6 及以前版本的方向是反的（qBit 路径 → 本地路径），旧配置会自动识别并兼容。
 
 ### 方式二：直接跑二进制
 
@@ -254,7 +256,7 @@ cat > /tmp/qbitfm-dev.json <<'JSON'
 {
   "listen": "127.0.0.1:28080",
   "qbitUrl": "http://127.0.0.1:18999",
-  "pathMap": {"/vol2/1000/qbit": "/tmp/qbit-mock/vol2/1000/qbit"}
+  "pathMap": {"/tmp/qbit-mock/vol2/1000/qbit": "/vol2/1000/qbit"}
 }
 JSON
 go run . -config /tmp/qbitfm-dev.json
@@ -276,7 +278,7 @@ go run . -config /tmp/qbitfm-dev.json
 ### 配置文件（唯一来源）
 
 ```json
-{ "listen": "0.0.0.0:18099", "qbitUrl": "http://127.0.0.1:10001", "qbitUser": "", "qbitPass": "", "pathMap": {"/vol2/1000/qbit": "/data/qbit"}, "sessionTTL": "168h", "rotateGrace": "10m", "timeoutSeconds": 30, "logRotateDays": 7 }
+{ "listen": "0.0.0.0:18099", "qbitUrl": "http://127.0.0.1:10001", "qbitUser": "", "qbitPass": "", "pathMap": {"/vol1/1000/qbittorrent/downloads": "/downloads"}, "sessionTTL": "168h", "rotateGrace": "10m", "timeoutSeconds": 30, "logRotateDays": 7 }
 ```
 
 | 字段 | 默认值 | 说明 |
@@ -285,7 +287,7 @@ go run . -config /tmp/qbitfm-dev.json
 | `qbitUrl` | `http://127.0.0.1:10001` | qBittorrent WebUI 地址 |
 | `qbitUser` | 空（＝IP 白名单模式） | qBittorrent WebUI 用户名；填了就走账号密码登录 |
 | `qbitPass` | 空 | qBittorrent WebUI 密码，与 `qbitUser` 成对使用 |
-| `pathMap` | `{}` | 路径映射对象 `{"from": "to"}`；也兼容旧的字符串数组 `["/a=/b"]` |
+| `pathMap` | `{}` | 路径映射对象 `{"本地路径": "容器内路径"}`（与 docker-compose 挂载一致；旧版反向写法自动兼容）；也兼容字符串数组 `["本地路径=容器内路径"]` |
 | `sessionTTL` | `168h` | 会话 Cookie 有效期 |
 | `rotateGrace` | `10m` | 旧令牌轮换后的宽限期 |
 | `timeoutSeconds` | `30` | 访问 qBittorrent 的单请求超时（秒） |
@@ -320,7 +322,7 @@ go run . -config /tmp/qbitfm-dev.json
      "qbitUrl": "http://<QBIT-IP>:10001",
      "qbitUser": "qbitfm",
      "qbitPass": "换成旧 QBIT_PASS 的值",
-     "pathMap": {"/vol2/1000/qbit": "/data/qbit"},
+     "pathMap": {"/vol1/1000/qbittorrent/downloads": "/downloads"},
      "sessionTTL": "168h",
      "rotateGrace": "10m",
      "timeoutSeconds": 30
@@ -449,13 +451,13 @@ qBittorrent 没放行 qbitFM（403 = 网络通但未授权）。两种解法任�
     - ./config:/config
   ```
 
-- 如果容器里确实要换成别的路径（例如只挂到 `/data/qbit`），用 `pathMap` 做前缀映射：
+- 如果 qBittorrent 上报的路径和 qbitFM 本机看到的路径不一致（比如 qbit 在容器里是 `/downloads`，qbitFM 在宿主机上看到的是 `/vol1/1000/qbittorrent/downloads`），用 `pathMap` 做前缀映射（写法和 docker-compose 卷挂载一致：**本地路径=容器内路径**）：
 
   ```json
-  { "pathMap": {"/vol2/1000/qbit": "/data/qbit"} }
+  { "pathMap": {"/vol1/1000/qbittorrent/downloads": "/downloads"} }
   ```
 
-  映射只改前缀：`/vol2/1000/qbit/电影/x.mkv` → `/data/qbit/电影/x.mkv`。界面「设置 → 路径映射」也能改（每行一个 `from=to`）。
+  映射只改前缀：`/downloads/电影/x.mkv` → `/vol1/1000/qbittorrent/downloads/电影/x.mkv`。界面「设置 → 路径映射」也能改（每行一个 `本地路径=容器内路径`）。
 
 - 验证：展开任意一行看「保存于」路径，或 `docker exec qbitfm ls "<save_path>"`；路径对得上还有缺失，再继续看下面一条排查。
 - 详细说明见 [快速开始 · 方式一：Docker Compose](#方式一docker-compose推荐)、[配置 · 配置文件](#配置文件唯一来源) 与 [docs/DEPLOY.md](docs/DEPLOY.md)（「方案 A：Docker Compose」「排障清单」章节）。
@@ -471,7 +473,7 @@ qBittorrent 没放行 qbitFM（403 = 网络通但未授权）。两种解法任�
    # 有文件 = 路径对得上；No such file = 没挂载或挂错了
    ```
 
-2. 路径确实不同（比如想让容器只看到 `/data/qbit`），用配置文件的 `pathMap` 转换：
+2. 路径确实不同（比如 qbitFM 容器里把下载目录挂到了 `/data/qbit`，而 qbit 上报的是 `/vol2/1000/qbit`），用配置文件的 `pathMap` 转换（**本地路径=容器内路径**，与 docker-compose 写法一致）：
 
    ```yaml
    # compose（只挂卷，没有 environment）
@@ -481,10 +483,10 @@ qBittorrent 没放行 qbitFM（403 = 网络通但未授权）。两种解法任�
 
    ```json
    // config/qbitfm.json 里加一行
-   { "pathMap": {"/vol2/1000/qbit": "/data/qbit"} }
+   { "pathMap": {"/data/qbit": "/vol2/1000/qbit"} }
    ```
 
-   多组映射就写多个键：`{"pathMap": {"/vol2/1000/qbit": "/data/qbit", "/vol1/1000/media": "/data/media"}}`（界面里也是每行一个 `from=to`）。映射只改前缀，后半段原样拼接，所以 `/vol2/1000/qbit/电影/x.mkv` 会变成 `/data/qbit/电影/x.mkv`。
+   多组映射就写多个键：`{"pathMap": {"/data/qbit": "/vol2/1000/qbit", "/data/media": "/vol1/1000/media"}}`（界面里也是每行一个 `本地路径=容器内路径`）。映射只改前缀，后半段原样拼接，所以 `/vol2/1000/qbit/电影/x.mkv` 会变成 `/data/qbit/电影/x.mkv`。
 
 3. 页面每行都显示「保存于 `<save_path>`」，展开缺失明细能看到工具实际 stat 的完整路径——把那个路径拿去 `ls` 一次，立刻就知道是挂载问题还是映射问题。
 

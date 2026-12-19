@@ -508,17 +508,58 @@ func qbitPost(ctx context.Context, path string, form url.Values) error {
 	return nil
 }
 
-// resolvePath 把 NAS 上的路径映射成本机路径（本地开发用），未配置则原样返回。
+// resolvePath 把 qBittorrent 上报的路径映射成 qbitFM 本机能访问的路径；未配置则原样返回。
+// pathMap 语义与 docker-compose 的卷挂载一致：{"本地路径": "容器内路径"}。
 // pathMap 可以在界面上热更新，所以这里持读锁遍历。
 func resolvePath(p string) string {
 	connMu.RLock()
 	defer connMu.RUnlock()
-	for from, to := range cfg.pathMap {
-		if strings.HasPrefix(p, from) {
-			return to + strings.TrimPrefix(p, from)
-		}
+	// 新语义：本地路径 → qBittorrent 内路径（按远端前缀最长匹配）
+	if out, ok := mapPath(p, cfg.pathMap, false); ok {
+		return out
+	}
+	// 兼容 0.8.6 及以前的旧方向：qBittorrent 内路径 → 本地路径
+	if out, ok := mapPath(p, cfg.pathMap, true); ok {
+		return out
 	}
 	return p
+}
+
+// mapPath 按前缀把 p 里的 from 段替换成 to；legacy=true 时按旧方向（从 key 到 value）解析。
+func mapPath(p string, m map[string]string, legacy bool) (string, bool) {
+	bestFrom, bestTo, bestLen := "", "", -1
+	for k, v := range m {
+		from, to := v, k // 新语义：value 是 qbit 路径，key 是本地路径
+		if legacy {
+			from, to = k, v
+		}
+		from = strings.TrimRight(from, "/")
+		if from == "" {
+			continue
+		}
+		if p == from || strings.HasPrefix(p, from+"/") {
+			if len(from) > bestLen {
+				bestFrom, bestTo, bestLen = from, strings.TrimRight(to, "/"), len(from)
+			}
+		}
+	}
+	if bestLen < 0 {
+		return "", false
+	}
+	out := bestTo + strings.TrimPrefix(p, bestFrom)
+	if out == "" {
+		out = "/"
+	}
+	return out, true
+}
+
+// pathExists 判断本机路径是否存在（用于识别旧版 pathMap 方向）。
+func pathExists(p string) bool {
+	if p == "" {
+		return false
+	}
+	_, err := os.Stat(p)
+	return err == nil
 }
 
 // classifySeverity 把「缺失文件」分成四态。
@@ -1165,8 +1206,8 @@ const (
 )
 
 // pathMapJSON 是 pathMap 在配置文件里的形态，两种写法都接受：
-//   - 对象：{"/vol2/1000/qbit": "/data/qbit"}（推荐）
-//   - 字符串数组：["/vol2/1000/qbit=/data/qbit"]（兼容 0.8.0 及更早的写法）
+//   - 对象：{"本地路径": "容器内路径"}（与 docker-compose 挂载写法一致，推荐）
+//   - 字符串数组：["本地路径=容器内路径"]（兼容写法的数组形式）
 //
 // 两种写法最终都归一成 map，程序内部只认 map。
 type pathMapJSON map[string]string
@@ -1332,6 +1373,15 @@ func configFromDoc(doc configDoc) (config, string) {
 		c.pathMap = make(map[string]string, len(doc.PathMap))
 		for k, v := range doc.PathMap {
 			c.pathMap[k] = v
+		}
+		// 旧版（≤0.8.6）方向是「qBit 路径 → 本地路径」；若 key 本机不存在而 value 存在，
+		// 判定为旧写法并自动交换为「本地路径 → qBit 路径」。
+		for k, v := range doc.PathMap {
+			if !pathExists(k) && pathExists(v) {
+				delete(c.pathMap, k)
+				c.pathMap[v] = k
+				log.Printf("pathMap 检测到旧方向写法 %q=%q，已自动改为 %q=%q", k, v, v, k)
+			}
 		}
 	}
 	c.sessionTTL = durationFromDoc(doc.SessionTTL, c.sessionTTL, "sessionTTL", &problems)

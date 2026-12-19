@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -548,5 +549,60 @@ func TestClassifySeverityMissingFilesIsNotIncomplete(t *testing.T) {
 		if got := classifySeverity(c.missing, c.files, c.progress, c.state); got != c.want {
 			t.Errorf("%s: got %s, want %s", c.name, got, c.want)
 		}
+	}
+}
+
+// pathMap 新语义与 docker-compose 卷挂载一致：{"本地路径": "容器内路径"}。
+func TestResolvePathComposeSemantics(t *testing.T) {
+	saved := cfg
+	defer func() { cfg = saved }()
+	cfg.pathMap = map[string]string{
+		"/vol1/1000/qbittorrent/downloads": "/downloads",
+		"/vol1/1000/other":                 "/downloads/other",
+	}
+	cases := map[string]string{
+		"/downloads/A.Treat.mkv": "/vol1/1000/qbittorrent/downloads/A.Treat.mkv",
+		"/downloads":             "/vol1/1000/qbittorrent/downloads",
+		"/downloads/other/x.mkv": "/vol1/1000/other/x.mkv",
+		"/downloads2/x.mkv":      "/downloads2/x.mkv",
+		"/elsewhere/file":        "/elsewhere/file",
+	}
+	for in, want := range cases {
+		if got := resolvePath(in); got != want {
+			t.Errorf("resolvePath(%q)=%q，应为 %q", in, got, want)
+		}
+	}
+}
+
+// 兼容 0.8.6 以前的旧方向写法：{qBit 路径: 本地路径} 仍能解析。
+func TestResolvePathLegacyDirection(t *testing.T) {
+	saved := cfg
+	defer func() { cfg = saved }()
+	cfg.pathMap = map[string]string{"/downloads": "/vol1/1000/qbittorrent/downloads"}
+	if got := resolvePath("/downloads/a.mkv"); got != "/vol1/1000/qbittorrent/downloads/a.mkv" {
+		t.Fatalf("旧方向应兼容，得到 %q", got)
+	}
+}
+
+// 配置文件里的旧方向写法（本地存在 value、key 不存在）在加载时自动交换成新写法。
+func TestLoadConfigSwapsLegacyPathMap(t *testing.T) {
+	saved := cfg
+	defer func() { cfg = saved }()
+	dir := t.TempDir()
+	local := filepath.Join(dir, "downloads")
+	if err := os.Mkdir(local, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfgPath := filepath.Join(dir, "qbitfm.json")
+	body := fmt.Sprintf(`{"pathMap":{"/downloads":%q}}`, local)
+	if err := os.WriteFile(cfgPath, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	loadConfig(cfgPath)
+	if got := cfg.pathMap[local]; got != "/downloads" {
+		t.Fatalf("加载时应交换为 本地→qBit，得到 %v", cfg.pathMap)
+	}
+	if _, ok := cfg.pathMap["/downloads"]; ok {
+		t.Fatalf("旧 key 不应保留：%v", cfg.pathMap)
 	}
 }
