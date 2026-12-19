@@ -52,6 +52,9 @@ CGO_ENABLED=0 GOOS=linux GOARCH=$GOARCH_TARGET go build -trimpath -ldflags "$LDF
 
 # 2) 组装官方 1.x 布局
 cp "$SCRIPT_DIR/manifest" "$STAGE/manifest"
+if [ "$PLATFORM" = "arm" ]; then
+	sed -i 's/^platform=.*/platform=arm/' "$STAGE/manifest"
+fi
 cp "$SCRIPT_DIR/config/privilege" "$SCRIPT_DIR/config/resource" "$STAGE/config/"
 cp "$SCRIPT_DIR"/cmd/* "$STAGE/cmd/"
 cp "$SCRIPT_DIR/wizard/install" "$STAGE/wizard/install"
