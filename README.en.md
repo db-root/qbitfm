@@ -131,6 +131,8 @@ If the in-container path differs from what qBittorrent reports (e.g. you mount a
 { "pathMap": {"/data/qbit": "/downloads"} }
 ```
 
+In the UI and in the array/string form, write one `local:container` pair per line (same as docker-compose volume syntax); the old `local=container` form is still accepted.
+
 ### Option 2: Run the binary
 
 ```bash
@@ -202,7 +204,7 @@ go run . -config /tmp/qbitfm-dev.json
 | `qbitUrl` | `http://127.0.0.1:10001` | qBittorrent WebUI base URL |
 | `qbitUser` | empty | qBittorrent WebUI username; empty = rely on IP whitelist |
 | `qbitPass` | empty | qBittorrent WebUI password, used together with `qbitUser` |
-| `pathMap` | `{}` | Path mapping object `{"from": "to"}`; the legacy array form `["/a=/b"]` is still accepted |
+| `pathMap` | `{}` | Path mapping object `{"local": "container"}`; the array/string form uses `["/a:/b"]` (the old `=` separator is still accepted) |
 | `sessionTTL` | `168h` | Browser session cookie lifetime |
 | `rotateGrace` | `10m` | How long the previous token keeps working after a rotation |
 | `timeoutSeconds` | `30` | Per-request timeout when talking to qBittorrent |
@@ -220,7 +222,7 @@ The token only ever comes from `<config dir>/token` (0600): `/config/qbitfm.json
 
 Older deployments configured everything through `TOKEN` / `QBIT_URL` / `QBIT_USER` / `QBIT_PASS` / `LISTEN_ADDR` / `PATH_MAP` / `CONFIG_FILE`; the new build reads none of them.
 
-1. **Write the old values into the config file** (the old `CONFIG_FILE` path, `/config/qbitfm.json` by default): `LISTEN_ADDR`→`listen`, `QBIT_URL`→`qbitUrl`, `QBIT_USER`→`qbitUser`, `QBIT_PASS`→`qbitPass`, `PATH_MAP` (comma-separated `from=to`)→`pathMap` object. `chmod 600` the file.
+1. **Write the old values into the config file** (the old `CONFIG_FILE` path, `/config/qbitfm.json` by default): `LISTEN_ADDR`→`listen`, `QBIT_URL`→`qbitUrl`, `QBIT_USER`→`qbitUser`, `QBIT_PASS`→`qbitPass`, `PATH_MAP` (comma-separated `from=to`)→`pathMap` object (in the config file prefer `local:container`; the old `=` form is still accepted). `chmod 600` the file.
 2. **Write the old token into the token file** so bookmarks and scripts keep working: `printf '%s\n' '<old TOKEN>' > config/token && chmod 600 config/token`. If you never set `TOKEN`, do nothing — a token is generated and printed at startup.
 3. **Delete the environment variables**: drop the whole `environment:` section from compose, and remove `TOKEN`/`QBIT_*`/`LISTEN_ADDR`/`PATH_MAP`/`CONFIG_FILE` from `docker run -e`, systemd `Environment=` and `.env` files. Then restart.
 
@@ -314,7 +316,7 @@ Nine times out of ten it is **not** the disk: the container mount path does not 
   { "pathMap": {"/vol2/1000/qbit": "/data/qbit"} }
   ```
 
-  Only the prefix is translated: `/vol2/1000/qbit/Movies/x.mkv` → `/data/qbit/Movies/x.mkv`. You can also edit it in Settings → Path map (one `from=to` per line).
+  Only the prefix is translated: `/vol2/1000/qbit/Movies/x.mkv` → `/data/qbit/Movies/x.mkv`. You can also edit it in Settings → Path map (one `local:container` per line).
 
 - Verify: expand any row to see the "saved at" path, or run `docker exec qbitfm ls "<save_path>"`. If the path lines up and files are still missing, follow the troubleshooting list below.
 - See [Quick start · Docker Compose](#option-1-docker-compose-recommended), [Configuration · Config file](#config-file) and [docs/DEPLOY.md](docs/DEPLOY.md).

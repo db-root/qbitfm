@@ -1207,27 +1207,29 @@ const (
 
 // pathMapJSON 是 pathMap 在配置文件里的形态，两种写法都接受：
 //   - 对象：{"本地路径": "容器内路径"}（与 docker-compose 挂载写法一致，推荐）
-//   - 字符串数组：["本地路径=容器内路径"]（兼容写法的数组形式）
+//   - 字符串数组：["本地路径:容器内路径"]（兼容写法的数组形式，也接受旧的 "=" 分隔）
 //
 // 两种写法最终都归一成 map，程序内部只认 map。
 type pathMapJSON map[string]string
 
-// parsePathMapPairs 解析 "from=to,from2=to2" 这种逗号分隔的映射串。
+// parsePathMapPairs 解析 "a:b,c:d"（docker-compose 卷挂载写法）或旧的
+// "a=b,c=d" 这种逗号分隔的映射串；同一串里两种分隔符可以混用，
+// 每段取最早出现的 ":" 或 "="，分隔符在行首 / 没有分隔符的段跳过。
 func parsePathMapPairs(raw string, out map[string]string) {
 	for _, pair := range strings.Split(raw, ",") {
 		pair = strings.TrimSpace(pair)
 		if pair == "" {
 			continue
 		}
-		kv := strings.SplitN(pair, "=", 2)
-		if len(kv) != 2 {
+		sep := strings.IndexAny(pair, ":=")
+		if sep <= 0 {
 			continue
 		}
-		from := strings.TrimSpace(kv[0])
+		from := strings.TrimSpace(pair[:sep])
 		if from == "" {
 			continue
 		}
-		out[from] = strings.TrimSpace(kv[1])
+		out[from] = strings.TrimSpace(pair[sep+1:])
 	}
 }
 
@@ -1242,7 +1244,7 @@ func (m *pathMapJSON) UnmarshalJSON(b []byte) error {
 	if s[0] == '[' {
 		var arr []string
 		if err := json.Unmarshal([]byte(s), &arr); err != nil {
-			return fmt.Errorf("pathMap 数组里必须都是 \"from=to\" 字符串：%v", err)
+			return fmt.Errorf("pathMap 数组里必须都是 \"本地路径:容器内路径\" 字符串：%v", err)
 		}
 		for _, pair := range arr {
 			parsePathMapPairs(pair, out)

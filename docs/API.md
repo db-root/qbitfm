@@ -331,7 +331,7 @@ curl -X POST 'http://127.0.0.1:18099/api/torrents/fill?token=xxx' \
  "test":{"ok":true,"message":"连接成功","version":"v5.3.1","torrents":3,"authMode":"account"}}
 ```
 
-`pathMap` 支持对象或 `["/a=/b"]` 写法。这些字段写进同一个配置文件：
+`pathMap` 支持对象或 `["/a:/b"]` 写法（每项一个 `本地路径:容器内路径`；旧的 `=` 分隔写法也兼容，可混用）。这些字段写进同一个配置文件：
 
 - `pathMap` / `sessionTTL` / `rotateGrace` / `timeoutSeconds` / `logRotateDays` / qbit 连接 —— **立即生效**
 - `listen` —— 写进文件，但**需要重启进程**才生效；此时响应 `restartRequired=true`（程序不会自己重启）

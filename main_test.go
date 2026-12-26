@@ -339,6 +339,9 @@ func TestPathMapForms(t *testing.T) {
 		{"对象", `{"pathMap":{"/a":"/b","/c/":"/d/"}}`, map[string]string{"/a": "/b", "/c/": "/d/"}},
 		{"字符串数组", `{"pathMap":["/a=/b","/c/=/d/"]}`, map[string]string{"/a": "/b", "/c/": "/d/"}},
 		{"逗号串", `{"pathMap":"/a=/b,/c/=/d/"}`, map[string]string{"/a": "/b", "/c/": "/d/"}},
+		{"冒号数组", `{"pathMap":["/a:/b","/c/:/d/"]}`, map[string]string{"/a": "/b", "/c/": "/d/"}},
+		{"冒号逗号串", `{"pathMap":"/a:/b,/c/:/d/"}`, map[string]string{"/a": "/b", "/c/": "/d/"}},
+		{"冒号等号混用", `{"pathMap":"/a:/b,/c/=/d/"}`, map[string]string{"/a": "/b", "/c/": "/d/"}},
 		{"空对象", `{"pathMap":{}}`, map[string]string{}},
 		{"null", `{"pathMap":null}`, map[string]string{}},
 	}
@@ -548,6 +551,36 @@ func TestClassifySeverityMissingFilesIsNotIncomplete(t *testing.T) {
 	for _, c := range cases {
 		if got := classifySeverity(c.missing, c.files, c.progress, c.state); got != c.want {
 			t.Errorf("%s: got %s, want %s", c.name, got, c.want)
+		}
+	}
+}
+
+// parsePathMapPairs：冒号（docker-compose 风格）与旧等号写法都接受，可混用。
+func TestParsePathMapPairs(t *testing.T) {
+	cases := []struct {
+		name string
+		raw  string
+		want map[string]string
+	}{
+		{"冒号", "/a:/b,/c:/d", map[string]string{"/a": "/b", "/c": "/d"}},
+		{"等号", "/a=/b,/c=/d", map[string]string{"/a": "/b", "/c": "/d"}},
+		{"混用", "/a:/b,/c=/d,/e:/f", map[string]string{"/a": "/b", "/c": "/d", "/e": "/f"}},
+		{"空段", ",,/a:/b,,", map[string]string{"/a": "/b"}},
+		{"无分隔符跳过", "/a,/b:/c,/d", map[string]string{"/b": "/c"}},
+		{"行首分隔符跳过", ":/a,=x,/b:/c", map[string]string{"/b": "/c"}},
+		{"取最早分隔符", "/a:b=c", map[string]string{"/a": "b=c"}},
+		{"空串", "", map[string]string{}},
+	}
+	for _, c := range cases {
+		out := map[string]string{}
+		parsePathMapPairs(c.raw, out)
+		if len(out) != len(c.want) {
+			t.Fatalf("%s：得到 %v，应为 %v", c.name, out, c.want)
+		}
+		for k, v := range c.want {
+			if out[k] != v {
+				t.Fatalf("%s：得到 %v，应为 %v", c.name, out, c.want)
+			}
 		}
 	}
 }

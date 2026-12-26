@@ -471,8 +471,8 @@
           <div class="secHint" id="cfgListenLock" hidden data-i18n="cfgListenLocked"></div>
         </div>
         <div class="field">
-          <label for="cfgPathMap" data-i18n="cfgPathMapLabel">路径映射（每行一个 本地路径=容器内路径，留空=不映射）</label>
-          <textarea id="cfgPathMap" rows="2" placeholder="/vol1/1000/qbittorrent/downloads=/downloads" spellcheck="false"></textarea>
+          <label for="cfgPathMap" data-i18n="cfgPathMapLabel">路径映射（每行一个 本地路径:容器内路径，留空=不映射）</label>
+          <textarea id="cfgPathMap" rows="2" placeholder="/vol1/1000/qbittorrent/downloads:/downloads" spellcheck="false"></textarea>
         </div>
         <div class="field">
           <label for="cfgTTL" data-i18n="cfgTTLLabel">会话有效期（例如 168h）</label>
@@ -781,7 +781,7 @@ const I18N = {
     cfgRO: '配置目录只读：{reason}。这里只能测试连接；要能保存，请给容器挂载一个可写目录（配置与令牌都写在它下面）。',
     cfgListenLabel: '监听地址（改完需要重启进程才生效）',
     cfgListenLocked: '飞牛应用商店版：端口由安装向导设置，应用内不可修改。',
-    cfgPathMapLabel: '路径映射（每行一个 本地路径=容器内路径，留空=不映射）',
+    cfgPathMapLabel: '路径映射（每行一个 本地路径:容器内路径，留空=不映射）',
     cfgTTLLabel: '会话有效期（例如 168h）',
     cfgGraceLabel: '旧令牌宽限期（例如 10m）',
     cfgTimeoutLabel: '访问 qBittorrent 超时（秒，只填数字）',
@@ -1023,7 +1023,7 @@ const I18N = {
     cfgRO: 'Config directory is read-only: {reason}. Only connection tests work here; to save, mount a writable directory (config and token both live there).',
     cfgListenLabel: 'Listen address (needs a restart to take effect)',
     cfgListenLocked: 'fnOS App Store build: the port is set by the install wizard and cannot be changed here.',
-    cfgPathMapLabel: 'Path map (one "local=remote" per line, empty = no mapping)',
+    cfgPathMapLabel: 'Path map (one "local:remote" per line, empty = no mapping)',
     cfgTTLLabel: 'Session TTL (e.g. 168h)',
     cfgGraceLabel: 'Old-token grace (e.g. 10m)',
     cfgTimeoutLabel: 'qBittorrent request timeout (seconds, numbers only)',
@@ -2507,10 +2507,10 @@ async function rotateToken(){
   }
 }
 
-// pmToLines / linesToPm：界面用「每行一个 from=to」编辑 pathMap，接口用对象 {from:to}。
+// pmToLines / linesToPm：界面用「每行一个 本地路径:容器内路径」编辑 pathMap（兼容旧 from=to），接口用对象 {from:to}。
 function pmToLines(pm){
   if(!pm || typeof pm !== 'object') return '';
-  return Object.keys(pm).map(k => k + '=' + pm[k]).join('\n');
+  return Object.keys(pm).map(k => k + ':' + pm[k]).join('\n');
 }
 
 function linesToPm(text){
@@ -2518,7 +2518,10 @@ function linesToPm(text){
   (text || '').split('\n').forEach(line => {
     line = line.trim();
     if(!line) return;
-    const i = line.indexOf('=');
+    const ci = line.indexOf(':'), ei = line.indexOf('=');
+    let i = -1;
+    if(ci >= 0 && ei >= 0) i = Math.min(ci, ei);
+    else i = ci >= 0 ? ci : ei;
     if(i <= 0) return;
     const from = line.slice(0, i).trim();
     if(!from) return;

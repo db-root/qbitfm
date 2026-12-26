@@ -433,7 +433,7 @@ docker rmi qbitfm:0.8.6        # 需要时再删镜像（旧 tag 保留即可秒
    ```
 
    对应关系：`LISTEN_ADDR`→`listen`、`QBIT_URL`→`qbitUrl`、`QBIT_USER`→`qbitUser`、`QBIT_PASS`→`qbitPass`、
-   `PATH_MAP`（逗号分隔 `from=to`）→`pathMap` 对象。
+   `PATH_MAP`（逗号分隔 `from=to`）→`pathMap` 对象（配置文件里推荐用冒号 `本地路径:容器内路径`，旧的 `=` 写法也兼容）。
 
 2. **写令牌文件**（想保留原令牌，书签/脚本就都不用改）：
 
