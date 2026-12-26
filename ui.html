@@ -210,6 +210,27 @@
   .name .mono{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:600px}
   .mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;color:var(--dim)}
   .err{background:var(--err-bg);border:1px solid var(--err-bd);color:var(--err-fg);padding:10px 12px;border-radius:8px;margin-bottom:12px;white-space:pre-wrap}
+  /* 路径不匹配引导横幅：沿用提示色（琥珀），窄屏自动换行 */
+  .pmbanner{display:flex;gap:10px 14px;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;background:var(--tip-bg);border:1px solid var(--tip-bd);color:var(--tip-fg);border-radius:10px;padding:10px 12px;margin-bottom:12px;font-size:13px;line-height:1.65}
+  .pmbanner[hidden]{display:none}
+  .pmbanner .pmb-main{flex:1 1 320px;min-width:0;word-break:break-word}
+  .pmbanner .pmb-title{font-weight:600;color:var(--tip-strong)}
+  .pmbanner .pmb-sub{font-size:12px;margin-top:2px;word-break:break-all}
+  .pmbanner .pmb-actions{display:flex;gap:8px;flex-wrap:wrap;flex:0 0 auto}
+  @media (max-width:520px){ .pmbanner .pmb-actions{width:100%} .pmbanner .pmb-actions button{flex:1 1 auto} }
+  /* 导出下拉里的选项是 button（键盘可操作），重置掉按钮默认样式 */
+  .ddpanel button.ddopt{width:100%;text-align:left;background:none;border:0;font-family:inherit;line-height:1.5}
+  .ddpanel button.ddopt:hover{background:var(--chip-on-bg)}
+  /* 设置页「检查映射」结果（小号文字） */
+  .pmcheck-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px}
+  .pmres{margin-top:8px;font-size:12px;line-height:1.7;color:var(--dim);word-break:break-all}
+  .pmres[hidden]{display:none}
+  .pmres .pmres-h{color:var(--fg);margin-top:4px}
+  .pmres .pmres-list{display:flex;flex-direction:column;gap:2px}
+  .pmres .pmres-item code{background:var(--code-bg);border:1px solid var(--code-bd);border-radius:5px;padding:1px 5px;color:var(--code-fg);font-size:11px}
+  .pmres .ok{color:var(--res-ok)}
+  .pmres .bad{color:var(--res-bad)}
+  .pmres.bad{color:var(--res-bad)}
   .row{display:flex;gap:6px;flex-wrap:nowrap}
   td:nth-child(2) .mono{font-size:11px;opacity:.75}
   .detail-row td{background:var(--detail-bg);border-bottom:1px solid var(--line)}
@@ -327,6 +348,17 @@
 </header>
 <main>
   <div id="err" class="err" style="display:none"></div>
+  <div id="pmBanner" class="pmbanner" role="status" hidden>
+    <div class="pmb-main">
+      <div class="pmb-title" id="pmBannerTitle"></div>
+      <div class="pmb-sub" id="pmBannerPaths" hidden></div>
+      <div class="pmb-sub" id="pmBannerTop" hidden></div>
+    </div>
+    <div class="pmb-actions">
+      <button type="button" class="primary" id="pmGoSettings" data-i18n="pmGoSettings">去设置路径映射</button>
+      <button type="button" id="pmDismiss" data-i18n="pmDismiss">关闭</button>
+    </div>
+  </div>
   <div class="cards">
     <div class="card"><div class="k" data-i18n="cardTotal">种子总数</div><div class="v" id="cTotal">-</div></div>
     <div class="card"><div class="k" data-i18n="cardOk">完好</div><div class="v" id="cOk" style="color:var(--ok)">-</div></div>
@@ -374,6 +406,13 @@
     <button type="button" class="mini" id="dirToggle" title="按保存目录聚合查看" data-i18n-title="dirToggleTitle" data-i18n="dirToggle">按目录聚合</button>
     <span class="dirchip" id="dirChip" hidden></span>
     <span class="spacer"></span>
+    <div class="dd" id="ddExport">
+      <button type="button" class="ddbtn" id="ddExportBtn" aria-haspopup="true" aria-expanded="false" title="导出当前筛选后的结果为 CSV / JSON" data-i18n-title="btnExportTitle"><span data-i18n="btnExport">导出</span><span class="ddcaret" aria-hidden="true">▾</span></button>
+      <div class="ddpanel" id="ddExportPanel" hidden>
+        <button type="button" class="ddopt" id="exCsvBtn" data-i18n="exportCsv">导出 CSV</button>
+        <button type="button" class="ddopt" id="exJsonBtn" data-i18n="exportJson">导出 JSON</button>
+      </div>
+    </div>
     <button class="danger" id="bulkDelete" data-i18n="bulkDelete">删除全部僵尸种子</button>
   </div>
   <div id="dirPanel" class="dirwrap" hidden>
@@ -473,6 +512,11 @@
         <div class="field">
           <label for="cfgPathMap" data-i18n="cfgPathMapLabel">路径映射（每行一个 本地路径:容器内路径，留空=不映射）</label>
           <textarea id="cfgPathMap" rows="2" placeholder="/vol1/1000/qbittorrent/downloads:/downloads" spellcheck="false"></textarea>
+          <div class="pmcheck-row">
+            <button type="button" class="mini" id="pmCheckBtn" data-i18n="pmCheck">检查映射</button>
+            <span class="dim" style="font-size:12px" data-i18n="pmCheckHint">只检查本机路径是否存在，不保存设置、不读目录内容</span>
+          </div>
+          <div id="pmRes" class="pmres" hidden></div>
         </div>
         <div class="field">
           <label for="cfgTTL" data-i18n="cfgTTLLabel">会话有效期（例如 168h）</label>
@@ -843,7 +887,32 @@ const I18N = {
     badgeSize: '大小异常 {n}',
     badgeSizeTitle: '已下完但磁盘文件大小与 qBittorrent 记录不一致（点击展开明细）',
     sizeMismatchHead: '大小异常（{n} 个，期望 / 实际）：',
-    sizeExpectedActual: '期望 {exp} · 实际 {act}'
+    sizeExpectedActual: '期望 {exp} · 实际 {act}',
+    // ---- 路径映射引导 / pathMap 检查 / 导出报告 ----
+    pmBannerTitle: '有 {n} 个种子保存的目录在本机找不到（如 /downloads、/media）。多半是挂载路径和 qBittorrent 不一致。',
+    pmBannerPaths: '找不到的保存路径：{list}',
+    pmBannerTop: '本机能看到：{list}',
+    pmGoSettings: '去设置路径映射',
+    pmDismiss: '关闭',
+    pmCheck: '检查映射',
+    pmCheckHint: '只检查本机路径是否存在，不保存设置、不读目录内容',
+    pmChecking: '检查中…',
+    pmCheckFail: '检查失败：{msg}',
+    pmTestTitle: '映射检查结果：',
+    pmTestNoEntries: '还没有配置路径映射',
+    pmTestSamples: '按最近一次巡检的保存路径演练：',
+    pmTestTop: '本机能看到：{list}',
+    pmSampleOk: '✓ 存在',
+    pmSampleMissing: '✗ 不存在',
+    pmNotDir: '（不是目录）',
+    btnExport: '导出',
+    btnExportTitle: '导出当前筛选后的结果为 CSV / JSON',
+    exportCsv: '导出 CSV',
+    exportJson: '导出 JSON',
+    exportEmptyTitle: '当前列表为空，没有可导出的条目',
+    csvColName: '名称', csvColHash: '哈希', csvColCat: '分类', csvColTags: '标签', csvColSev: '状态',
+    csvColSevText: '状态说明', csvColProgress: '进度(%)', csvColSize: '体积(bytes)', csvColSavePath: '保存路径',
+    csvColMissing: '缺失文件数', csvColMissingBytes: '缺失体积(bytes)', csvColMismatch: '大小异常数'
   },
   en: {
     footRepo: 'GitHub',
@@ -1085,7 +1154,31 @@ const I18N = {
     badgeSize: 'Size mismatch {n}',
     badgeSizeTitle: 'Completed torrent but on-disk file size differs from qBittorrent (click to expand)',
     sizeMismatchHead: 'Size mismatch ({n}, expected / actual):',
-    sizeExpectedActual: 'expected {exp} · actual {act}'
+    sizeExpectedActual: 'expected {exp} · actual {act}',
+    pmBannerTitle: '{n} torrent(s) save to folders that cannot be found on this machine (e.g. /downloads, /media). This usually means the mount path differs from what qBittorrent reports.',
+    pmBannerPaths: 'Missing save paths: {list}',
+    pmBannerTop: 'Visible on this machine: {list}',
+    pmGoSettings: 'Set path mapping',
+    pmDismiss: 'Dismiss',
+    pmCheck: 'Check mapping',
+    pmCheckHint: 'Only checks whether local paths exist; saves nothing and reads no folder contents',
+    pmChecking: 'Checking…',
+    pmCheckFail: 'Check failed: {msg}',
+    pmTestTitle: 'Mapping check:',
+    pmTestNoEntries: 'No path mapping configured yet',
+    pmTestSamples: 'Dry run with save paths from the last scan:',
+    pmTestTop: 'Visible on this machine: {list}',
+    pmSampleOk: '✓ exists',
+    pmSampleMissing: '✗ not found',
+    pmNotDir: '(not a directory)',
+    btnExport: 'Export',
+    btnExportTitle: 'Export the currently filtered results as CSV / JSON',
+    exportCsv: 'Export CSV',
+    exportJson: 'Export JSON',
+    exportEmptyTitle: 'The list is empty, nothing to export',
+    csvColName: 'Name', csvColHash: 'Hash', csvColCat: 'Category', csvColTags: 'Tags', csvColSev: 'Severity',
+    csvColSevText: 'Status', csvColProgress: 'Progress (%)', csvColSize: 'Size (bytes)', csvColSavePath: 'Save path',
+    csvColMissing: 'Missing files', csvColMissingBytes: 'Missing size (bytes)', csvColMismatch: 'Size mismatches'
   }
 };
 
@@ -1493,7 +1586,7 @@ function renderDD(){
 function openDD(kind, on){
   const panel = ddEl(kind, 'Panel'), btn = ddEl(kind, 'Btn');
   if(!panel || !btn) return;
-  if(on) ['cat', 'tag'].forEach(k => { if(k !== kind) openDD(k, false); });   // 同时只开一个
+  if(on){ ['cat', 'tag'].forEach(k => { if(k !== kind) openDD(k, false); }); closeExportPanel(); }   // 同时只开一个
   panel.hidden = !on;
   btn.setAttribute('aria-expanded', on ? 'true' : 'false');
   if(on){
@@ -1503,7 +1596,7 @@ function openDD(kind, on){
   }
 }
 
-function closeDD(){ openDD('cat', false); openDD('tag', false); }
+function closeDD(){ openDD('cat', false); openDD('tag', false); closeExportPanel(); }
 
 function setDDFilter(kind, val, on){
   const sel = kind === 'cat' ? F_CAT : F_TAG;
@@ -1572,13 +1665,16 @@ function tagCellHtml(it){
 });
 if($('#clearFilters')) $('#clearFilters').onclick = clearFilterAll;
 document.addEventListener('click', e => { if(!e.target.closest('.dd')) closeDD(); });
-document.addEventListener('keydown', e => { if(e.key === 'Escape') closeDD(); });
+document.addEventListener('keydown', e => { if(e.key === 'Escape'){ closeDD(); closeExportPanel(); } });
 loadFilters();   // 页面加载即恢复；具体值会在首次 render 时按当前数据 prune 一次
 
 function render(){
   if(!REP){
     $('#sub').textContent = t('subReading');
     $('#rows').innerHTML = '<tr><td colspan="8" class="dim">' + escapeHtml(t('loading')) + '</td></tr>';
+    LAST_EXPORT_ROWS = [];
+    renderPmBanner();
+    updateExportUI();
     return;
   }
   if(!Array.isArray(REP.items)) REP.items = [];
@@ -1610,6 +1706,9 @@ function render(){
   renderDirPanel(dirAgg);
   const rows = (DIR_FILTER === null) ? catTag : catTag.filter(it => (it.savePath || '') === DIR_FILTER);
   sortRows(rows); // 排序作用在「筛选后」的结果上；明细行由 items 顺序驱动，天然跟随主行，不做 DOM 搬行
+  LAST_EXPORT_ROWS = rows;   // 导出范围 = 当前列表所见（状态/搜索/分类/标签/目录筛选 + 排序之后）
+  renderPmBanner();
+  updateExportUI();
   const total = REP.items.length;
   // 副标题：时间/耗时/搜索命中/过滤全部走字典；日期按界面语言取 locale，数字与体积格式保持不变
   let sub = t('subScan', { time: new Date(REP.generatedAt).toLocaleString((LANG === 'en') ? 'en-US' : 'zh-CN'), ms: REP.tookMs });
@@ -2374,6 +2473,7 @@ $('#bulkDelete').onclick = () => {
 };
 // ---------------- B-003 连接设置（独立模态框，不复用 #modal） ----------------
 let CFG = null, CFG_BUSY = false;
+let CFG_FOCUS_PM = false;   // 由路径不匹配横幅的「去设置路径映射」置位：打开后滚到 pathMap 并聚焦
 
 // 三组各有自己的结果行：resSet 只改自己那一行，别组的提示不会被覆盖。
 function resSet(sel, msg, kind){
@@ -2401,6 +2501,8 @@ async function openCfg(){
   $('#cfgModal').hidden = false;
   resSet('#cfgRes', t('cfgReading'));
   resSet('#svcRes', ''); resSet('#qbRes', ''); resSet('#rotRes', '');
+  const pmr = $('#pmRes');
+  if(pmr){ pmr.hidden = true; pmr.innerHTML = ''; pmr.className = 'pmres'; }
   cfgBusy(true);
   let failed = false;
   try {
@@ -2415,6 +2517,14 @@ async function openCfg(){
   } finally {
     cfgBusy(false);
   }
+  if(CFG_FOCUS_PM && !failed){
+    // 从横幅点进来：滚到路径映射字段并聚焦（只认这一次，下次正常打开仍聚焦监听地址）
+    CFG_FOCUS_PM = false;
+    const ta = $('#cfgPathMap');
+    if(ta) setTimeout(() => { if(ta.scrollIntoView) ta.scrollIntoView({block:'center'}); ta.focus(); }, 60);
+    return;
+  }
+  CFG_FOCUS_PM = false;
   const focusEl = (!failed && CFG && CFG.canWrite) ? $('#cfgListen') : $('#qbTest');
   if(focusEl) setTimeout(() => focusEl.focus(), 50);
 }
@@ -2728,6 +2838,212 @@ document.addEventListener('keydown', e => {
   if(!$('#logModal').hidden) closeLogs();
   else if(!$('#cfgModal').hidden) cfgClose();
 });
+
+// ================= 路径不匹配引导 + pathMap 检查 + 导出报告 =================
+// 横幅条件：大量种子保存的目录在本机找不到，多半是挂载路径和 qBittorrent 上报的 save_path 对不上。
+const PM_BANNER_KEY = 'qbitfmPmBannerDismissed';
+function pmBannerDismissed(){ try { return sessionStorage.getItem(PM_BANNER_KEY) === '1'; } catch(e){ return false; } }
+
+// 横幅里列出的 savePath：优先用后端返回的 missingSavePaths（真正 stat 不到的不存在路径，
+// 已去重、最多 3 个）；老后端没这个字段时退回按条目推断（先整包缺失 zombie，再部分缺失 partial）。
+function pmMissingPaths(){
+  const srv = (REP && Array.isArray(REP.missingSavePaths)) ? REP.missingSavePaths.filter(Boolean).slice(0, 3) : [];
+  if(srv.length) return srv;
+  const items = (REP && REP.items) || [];
+  const out = [], seen = {};
+  const add = sp => { if(!sp || seen[sp] || out.length >= 3) return; seen[sp] = 1; out.push(sp); };
+  items.filter(it => it.severity === 'zombie').forEach(it => add(it.savePath));
+  if(out.length < 3) items.filter(it => it.severity === 'partial').forEach(it => add(it.savePath));
+  return out;
+}
+
+function renderPmBanner(){
+  const box = $('#pmBanner');
+  if(!box) return;
+  const total = (REP && REP.total) || 0;
+  const miss = (REP && REP.savePathMissing) || 0;
+  const show = total > 0 && miss >= 3 && miss * 2 >= total && !pmBannerDismissed();
+  box.hidden = !show;
+  if(!show) return;
+  $('#pmBannerTitle').textContent = t('pmBannerTitle', {n: miss});
+  const sep = (LANG === 'en') ? ', ' : '、';
+  const ps = pmMissingPaths();
+  const pe = $('#pmBannerPaths');
+  pe.hidden = !ps.length;
+  pe.textContent = ps.length ? t('pmBannerPaths', {list: ps.join(sep)}) : '';
+  const dirs = (REP && REP.localTopDirs) || [];
+  const te = $('#pmBannerTop');
+  te.hidden = !dirs.length;
+  te.textContent = dirs.length ? t('pmBannerTop', {list: dirs.join(' / ')}) : '';
+}
+
+function dismissPmBanner(){
+  try { sessionStorage.setItem(PM_BANNER_KEY, '1'); } catch(e){}
+  const box = $('#pmBanner');
+  if(box) box.hidden = true;
+}
+
+// 设置页「检查映射」：把 textarea 当前内容 POST /api/pathmap/test（只读检查，不保存）。
+let PM_CHECK_BUSY = false;
+function renderPmCheck(r){
+  const box = $('#pmRes');
+  if(!box) return;
+  const entries = (r && r.entries) || [];
+  const samples = (r && r.samples) || [];
+  const top = (r && r.topDirs) || [];
+  const html = [];
+  html.push('<div class="pmres-h">' + escapeHtml(t('pmTestTitle')) + '</div>');
+  if(!entries.length){
+    html.push('<div>' + escapeHtml(t('pmTestNoEntries')) + '</div>');
+  } else {
+    html.push('<div class="pmres-list">' + entries.map(e =>
+      '<div class="pmres-item"><code>' + escapeHtml(e.local) + '</code> → <code>' + escapeHtml(e.remote) + '</code> ' +
+      (e.exists
+        ? '<span class="ok">' + escapeHtml(t('pmSampleOk')) + '</span>' + (e.isDir ? '' : ' <span>(' + escapeHtml(t('pmNotDir')) + ')</span>')
+        : '<span class="bad">' + escapeHtml(t('pmSampleMissing')) + '</span>') +
+      '</div>').join('') + '</div>');
+  }
+  if(samples.length){
+    html.push('<div class="pmres-h">' + escapeHtml(t('pmTestSamples')) + '</div>');
+    html.push('<div class="pmres-list">' + samples.map(s =>
+      '<div class="pmres-item"><code>' + escapeHtml(s.savePath) + '</code> → <code>' + escapeHtml(s.resolved) + '</code> ' +
+      (s.exists ? '<span class="ok">' + escapeHtml(t('pmSampleOk')) + '</span>' : '<span class="bad">' + escapeHtml(t('pmSampleMissing')) + '</span>') +
+      '</div>').join('') + '</div>');
+  }
+  if(top.length) html.push('<div class="pmres-h">' + escapeHtml(t('pmTestTop', {list: top.join(' / ')})) + '</div>');
+  box.className = 'pmres';
+  box.innerHTML = html.join('');
+  box.hidden = false;
+}
+
+async function checkPathMap(){
+  if(PM_CHECK_BUSY) return;
+  const box = $('#pmRes'), btn = $('#pmCheckBtn');
+  PM_CHECK_BUSY = true;
+  if(btn) btn.disabled = true;
+  if(box){ box.className = 'pmres'; box.hidden = false; box.textContent = t('pmChecking'); }
+  try {
+    const pm = linesToPm($('#cfgPathMap').value);
+    const r = await api('/api/pathmap/test', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({pathMap: pm})});
+    renderPmCheck(r);
+  } catch(e){
+    if(box){ box.className = 'pmres bad'; box.textContent = t('pmCheckFail', {msg: e.message}); }
+  } finally {
+    PM_CHECK_BUSY = false;
+    if(btn) btn.disabled = false;
+  }
+}
+
+// ---- 导出当前筛选结果（纯前端 Blob 下载，不走后端接口） ----
+let LAST_EXPORT_ROWS = [];
+
+function exportStamp(){
+  const d = new Date(), p = n => String(n).padStart(2, '0');
+  return '' + d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + '-' + p(d.getHours()) + p(d.getMinutes());
+}
+
+// RFC 4180：字段含逗号/引号/换行 → 整体加引号，内部引号翻倍。
+function csvField(v){
+  const s = (v == null) ? '' : String(v);
+  return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+}
+
+function exportSevText(it){
+  const k = SEV_KEYS[it.severity];
+  return k ? t(k) : (it.severity || '');
+}
+
+function exportCsvText(rows){
+  const head = [t('csvColName'), t('csvColHash'), t('csvColCat'), t('csvColTags'), t('csvColSev'), t('csvColSevText'),
+    t('csvColProgress'), t('csvColSize'), t('csvColSavePath'), t('csvColMissing'), t('csvColMissingBytes'), t('csvColMismatch')];
+  const lines = [head];
+  rows.forEach(it => {
+    lines.push([
+      it.name || '', it.hash || '', it.category || '', tagList(it).join(', '),
+      it.severity || '', exportSevText(it),
+      Math.max(0, Math.min(100, Math.round((it.progress || 0) * 100))),
+      (it.size == null ? 0 : it.size),
+      it.savePath || '', it.missingCount || 0, it.missingBytes || 0, it.sizeMismatchCount || 0
+    ]);
+  });
+  // UTF-8 BOM + CRLF：Excel 双击打开不乱码、换行正确
+  return '\uFEFF' + lines.map(r => r.map(csvField).join(',')).join('\r\n') + '\r\n';
+}
+
+function exportJsonText(rows){
+  const counts = {ok:0, partial:0, zombie:0, incomplete:0, unknown:0};
+  rows.forEach(it => {
+    const s = it.severity || 'unknown';
+    counts[s] = (counts[s] || 0) + 1;
+  });
+  return JSON.stringify({generatedAt: new Date().toISOString(), total: rows.length, counts: counts, items: rows}, null, 2);
+}
+
+function downloadText(filename, text, mime){
+  const blob = new Blob([text], {type: mime});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function exportReport(kind){
+  const rows = (LAST_EXPORT_ROWS || []).slice();
+  if(!rows.length) return toast(t('exportEmptyTitle'), true);
+  const stamp = exportStamp();
+  if(kind === 'csv') downloadText('qbitfm-report-' + stamp + '.csv', exportCsvText(rows), 'text/csv;charset=utf-8');
+  else downloadText('qbitfm-report-' + stamp + '.json', exportJsonText(rows), 'application/json;charset=utf-8');
+  closeExportPanel();
+}
+
+// 空列表时导出按钮禁用（比导出空文件更不容易误解）；有数据时恢复。
+function updateExportUI(){
+  const btn = $('#ddExportBtn');
+  if(!btn) return;
+  const empty = !(LAST_EXPORT_ROWS && LAST_EXPORT_ROWS.length);
+  btn.disabled = empty;
+  const tip = empty ? t('exportEmptyTitle') : t('btnExportTitle');
+  btn.title = tip;
+  btn.setAttribute('aria-label', tip);
+  if(empty) closeExportPanel();
+}
+
+function openExportPanel(on){
+  const p = $('#ddExportPanel'), b = $('#ddExportBtn');
+  if(!p || !b) return;
+  p.hidden = !on;
+  b.setAttribute('aria-expanded', on ? 'true' : 'false');
+}
+
+function closeExportPanel(){
+  const p = $('#ddExportPanel'), b = $('#ddExportBtn');
+  if(!p || !b) return;
+  p.hidden = true;
+  b.setAttribute('aria-expanded', 'false');
+}
+
+$('#pmDismiss').addEventListener('click', dismissPmBanner);
+$('#pmGoSettings').addEventListener('click', () => {
+  CFG_FOCUS_PM = true;
+  const cb = $('#cfgBtn');
+  if(cb) cb.click();
+});
+$('#pmCheckBtn').addEventListener('click', checkPathMap);
+$('#ddExportBtn').addEventListener('click', e => {
+  e.stopPropagation();
+  const p = $('#ddExportPanel');
+  if(!p) return;
+  const open = p.hidden;
+  closeDD();
+  openExportPanel(open);
+});
+$('#ddExportPanel').addEventListener('click', e => e.stopPropagation());
+$('#exCsvBtn').addEventListener('click', () => exportReport('csv'));
+$('#exJsonBtn').addEventListener('click', () => exportReport('json'));
 
 // ---------------- 启动：主题 / 语言 / 首次加载 ----------------
 $('#themeBtn').onclick = () => applyTheme(currentTheme() === 'dark' ? 'light' : 'dark', true);

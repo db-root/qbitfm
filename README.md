@@ -365,6 +365,8 @@ go run . -config /tmp/qbitfm-dev.json
 - 能改：`qbitUrl` / `qbitUser` / `qbitPass`（勾「清空密码并改用 IP 白名单」可切回免登录模式）、`listen`、`pathMap`、`sessionTTL`、`rotateGrace`、`timeoutSeconds`、`logRotateDays`
 - 只读展示：配置文件路径、访问令牌是否启用、令牌来源
 - 「测试连接」只试不存，会回显 qBittorrent 版本与种子数；「保存」写盘后**立即生效**（`pathMap`/`TTL`/`超时`/`qbit` 都即时生效）并自动重扫一次
+- 「路径映射」旁的「检查映射」只检查本机路径是否存在（不保存、不读目录内容），会列出每条映射的检查结果、用最近一次巡检的保存路径演练，并提示本机根目录下能看到的目录
+- 巡检结果里大量种子的保存目录在本机找不到时，列表上方会直接出现提示横幅并引导到「设置 → 路径映射」
 - **`listen` 是唯一的例外**：保存后提示「重启进程后生效」，程序不会偷偷重启自己
 - 界面上写了非法值（`listen` 不是 `host:port`、时长写成 `7days`、超时越界）会**当场 400 报错**，绝不悄悄退回默认值
 - 配置文件本身有毛病（坏 JSON、字段类型错）时，设置页会显示「配置文件有问题：…」，同时启动日志与 `/api/session` 的 `configError` 里也有
@@ -396,6 +398,7 @@ go run . -config /tmp/qbitfm-dev.json
 | GET | `/api/config` | 查看配置文件内容（listen / qbit 地址 / 用户名 / 是否已设密码 / pathMap / TTL / 超时 / 能否保存 / configError），不回显密码 |
 | POST | `/api/config/test` | 只测试连接，JSON 体 `{qbitUrl,qbitUser,qbitPass}`；失败也返回 200 + 可读原因 |
 | POST | `/api/config` | 保存到配置文件并立即生效（可带 `listen`/`pathMap`/`sessionTTL`/`rotateGrace`/`timeoutSeconds`/`logRotateDays`/`clearPass`）；非法值 400、目录不可写 409 |
+| POST | `/api/pathmap/test` | 检查路径映射在本机是否成立（只 `os.Stat`，不保存、不记操作日志）；JSON 体 `{pathMap}`，省略则用当前配置 |
 | GET | `/api/logs` | 最近 `days` 天（默认 7，1..30）操作日志条目数组；需要鉴权 |
 | GET | `/api/logs/download?days=1\|15\|30` | 按时间窗下载操作日志（明文 + 压缩归档合并 zip，`qbitfm-logs-YYYYMMDD.zip`）；需要鉴权 |
 
@@ -457,7 +460,7 @@ qBittorrent 没放行 qbitFM（403 = 网络通但未授权）。两种解法任�
   { "pathMap": {"/vol1/1000/qbittorrent/downloads": "/downloads"} }
   ```
 
-  映射只改前缀：`/downloads/电影/x.mkv` → `/vol1/1000/qbittorrent/downloads/电影/x.mkv`。界面「设置 → 路径映射」也能改（每行一个 `本地路径:容器内路径`）。
+  映射只改前缀：`/downloads/电影/x.mkv` → `/vol1/1000/qbittorrent/downloads/电影/x.mkv`。界面「设置 → 路径映射」也能改（每行一个 `本地路径:容器内路径`），旁边的「检查映射」可以当场验证本机有没有这个目录（只检查，不保存）。
 
 - 验证：展开任意一行看「保存于」路径，或 `docker exec qbitfm ls "<save_path>"`；路径对得上还有缺失，再继续看下面一条排查。
 - 详细说明见 [快速开始 · 方式一：Docker Compose](#方式一docker-compose推荐)、[配置 · 配置文件](#配置文件唯一来源) 与 [docs/DEPLOY.md](docs/DEPLOY.md)（「方案 A：Docker Compose」「排障清单」章节）。

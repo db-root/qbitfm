@@ -316,7 +316,7 @@ Nine times out of ten it is **not** the disk: the container mount path does not 
   { "pathMap": {"/vol2/1000/qbit": "/data/qbit"} }
   ```
 
-  Only the prefix is translated: `/vol2/1000/qbit/Movies/x.mkv` → `/data/qbit/Movies/x.mkv`. You can also edit it in Settings → Path map (one `local:container` per line).
+  Only the prefix is translated: `/vol2/1000/qbit/Movies/x.mkv` → `/data/qbit/Movies/x.mkv`. You can also edit it in Settings → Path map (one `local:container` per line); the "Check mapping" button next to it verifies the local paths on the spot (check only, saves nothing).
 
 - Verify: expand any row to see the "saved at" path, or run `docker exec qbitfm ls "<save_path>"`. If the path lines up and files are still missing, follow the troubleshooting list below.
 - See [Quick start · Docker Compose](#option-1-docker-compose-recommended), [Configuration · Config file](#config-file) and [docs/DEPLOY.md](docs/DEPLOY.md).
