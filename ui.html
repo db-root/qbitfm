@@ -140,6 +140,11 @@
      宽度由 JS(applyCols) 逐列写成 px，表格总宽 = 各列之和（不靠浏览器分配余量），所以列宽精确可控。 */
   /* max-height 让 .tablewrap 成为纵向滚动容器，表头 sticky 才能真正吸顶（否则外层不滚动，sticky 失效） */
   .tablewrap{overflow:auto;max-height:calc(100vh - 170px - var(--foot-h));background:var(--card);border:1px solid var(--line);border-radius:10px}
+  /* 窄到接近最小总宽（960px）时把表格容器两边贴边：main 左右 22px 留白 + 2px 边框让给列表，
+     这样 960px 视口起（≤1006px 用贴边补足 960 可用宽）整表放得下，不出现横向滚动 */
+  @media (min-width:901px) and (max-width:1006px){
+    .tablewrap{margin-left:-22px;margin-right:-22px;border-left:0;border-right:0;border-radius:0}
+  }
   table{width:100%;border-collapse:collapse;table-layout:fixed;background:var(--card)}
   th,td{padding:9px 10px;border-bottom:1px solid var(--line);text-align:left;font-size:13px;vertical-align:top;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   td.name{white-space:normal}
@@ -1887,7 +1892,9 @@ const COL_FIXED = {check:44, act:196};
 const SEV_RANK = {zombie:0, partial:1, unknown:2, incomplete:3, ok:4};
 const SORT_COLS = {state:1, name:1, cat:1, tags:1, size:1, miss:1}; // 复选框列与操作列不可排序
 
-let COLW = loadColW();
+let COLW = loadColW();          // 偏好宽度（用户拖拽/默认值；写 localStorage）
+let COL_APPLIED = null;         // 当前渲染宽度（= computeApplied(avail)；压缩只改它，不写偏好）
+let COL_FITW = Infinity;        // 拖拽结束时的容器宽度：同一宽度下保留拖出来的溢出，宽度一变就重新适配
 let COL_DRAG = null;
 let SORT_GUARD = 0;
 let SORT = {key:null, dir:0}; // dir: 0 = 默认顺序（后端 severity 顺序，不排序）/ 1 = 升序 / -1 = 降序
@@ -1918,49 +1925,63 @@ function saveColW(){
   } catch(e){}
 }
 
-// applyCols：把 COLW 写进 <col>，并让表格总宽严格等于各列之和
-let COL_NORMALIZED = false;   // 首次渲染时把历史遗留的列宽收进容器，避免一打开就超宽
+// computeApplied：由「偏好宽度」+ 容器可用宽算出「当前渲染宽度」（纯计算，不改 COLW/localStorage）
+//   1) 偏好总宽 > 容器：按比例压 + 从最宽列贪心扣（到 COL_MIN 为止；都到最小还装不下就允许溢出）
+//      拖拽当下那个宽度（COL_FITW）例外：拖出来的溢出先保留；宽度一变就重新适配（变窄压缩、恢复宽度可还原）
+//   2) 偏好总宽 < 容器：nameAuto 时余量给名称列；固定了名称列（拖过）就不再偷偷拉长
+function computeApplied(avail){
+  const out = {};
+  COL_ORDER.forEach(k => { out[k] = COLW[k]; });
+  Object.keys(COL_FIXED).forEach(k => { out[k] = COL_FIXED[k]; });   // 固定列宽度恒等于设定值
+  let sum = 0;
+  COL_ORDER.forEach(k => { sum += out[k]; });
+  const a = avail || 0;
+  if(a > 0 && sum > a && a !== COL_FITW){
+    // 先按比例压缩（观感更接近原来的相对宽度），压到最小宽度的列就不再动
+    const scale = a / sum;
+    COL_ORDER.forEach(k => { if(!COL_FIXED[k]) out[k] = Math.max(COL_MIN[k], Math.round(out[k] * scale)); });
+    // 再贪心收敛：从最宽的列开始扣，直到刚好装进容器
+    let sum2 = 0;
+    COL_ORDER.forEach(k => { sum2 += out[k]; });
+    let over = sum2 - a;
+    while(over > 0){
+      const cand = COL_ORDER.filter(k => !COL_FIXED[k] && out[k] > COL_MIN[k]).sort((x, y) => out[y] - out[x])[0];
+      if(!cand) break;
+      const take = Math.min(over, out[cand] - COL_MIN[cand]);
+      out[cand] -= take; over -= take;
+    }
+    sum = 0;
+    COL_ORDER.forEach(k => { sum += out[k]; });
+  }
+  if(a > 0 && sum < a && COLW.nameAuto){
+    out.name += (a - sum);
+  }
+  COL_ORDER.forEach(k => { out[k] = Math.max(COL_MIN[k], out[k]); });
+  return out;
+}
 
+// paintCols：把 COL_APPLIED 写进 <col>，表格总宽严格等于各列之和
+function paintCols(){
+  const tbl = $('#tbl');
+  if(!tbl || !COL_APPLIED) return 0;
+  let sum = 0;
+  COL_ORDER.forEach(k => { sum += COL_APPLIED[k]; });
+  tbl.querySelectorAll('colgroup col').forEach(c => {
+    const k = c.dataset.col;
+    c.style.width = Math.max(COL_MIN[k], COL_APPLIED[k]) + 'px';
+  });
+  tbl.style.width = sum + 'px';
+  return sum;
+}
+
+// applyCols：按当前容器宽度重算渲染宽度（窗口缩放/首次加载/拖拽结束都走这里）
 function applyCols(){
   const wrap = $('#tableWrap'), tbl = $('#tbl');
   if(!wrap || !tbl) return 0;
   const avail = wrap.clientWidth || 0;
-  Object.keys(COL_FIXED).forEach(k => { COLW[k] = COL_FIXED[k]; });   // 固定列宽度恒等于设定值
-  if(!COL_NORMALIZED && avail > 0){
-    COL_NORMALIZED = true;
-    let s = 0;
-    COL_ORDER.forEach(k => { s += COLW[k]; });
-    if(s > avail){
-      // 先按比例压缩（观感更接近原来的相对宽度），压到最小宽度的列就不再动
-      const scale = avail / s;
-      COL_ORDER.forEach(k => { if(!COL_FIXED[k]) COLW[k] = Math.max(COL_MIN[k], Math.round(COLW[k] * scale)); });
-      // 再贪心收敛：从最宽的列开始扣，直到刚好装进容器（都到最小还装不下就允许溢出）
-      let sum2 = 0;
-      COL_ORDER.forEach(k => { sum2 += COLW[k]; });
-      let over = sum2 - avail;
-      while(over > 0){
-        const cand = COL_ORDER.filter(k => COLW[k] > COL_MIN[k]).sort((a, b) => COLW[b] - COLW[a])[0];
-        if(!cand) break;
-        const take = Math.min(over, COLW[cand] - COL_MIN[cand]);
-        COLW[cand] -= take; over -= take;
-      }
-    }
-  }
-  // 铺满容器：各列之和 < 容器宽时，多出来的空间给名称列（只在「整体变窄/窗口变宽」时发生）。
-  // 注意：拖拽时相邻列会互相让步，总和本来就保持不变，不会走到这里把名称列又拉回去。
-  let sum = 0;
-  COL_ORDER.forEach(k => { sum += COLW[k]; });
-  if(avail > 0 && sum < avail){
-    COLW.name += (avail - sum);
-    sum = avail;
-  }
-  COLW.name = Math.max(COL_MIN.name, COLW.name);
-  tbl.querySelectorAll('colgroup col').forEach(c => {
-    const k = c.dataset.col;
-    c.style.width = Math.max(COL_MIN[k], COLW[k]) + 'px';
-  });
-  tbl.style.width = sum + 'px';
-  return sum;
+  if(avail !== COL_FITW) COL_FITW = Infinity;   // 宽度变了：拖拽当时的溢出豁免失效，重新按新宽度适配
+  COL_APPLIED = computeApplied(avail);
+  return paintCols();
 }
 
 // shiftWidths：拖动某列时让「相邻列」互相让步（经典表头拖拽模型）
@@ -1970,7 +1991,7 @@ function applyCols(){
 // 这样不会出现「一动就超出屏幕」，名称列也能正常左右拖动。
 function colSum(){
   let s = 0;
-  COL_ORDER.forEach(k => { s += COLW[k]; });
+  COL_ORDER.forEach(k => { s += COL_APPLIED[k]; });
   return s;
 }
 
@@ -1983,21 +2004,22 @@ function shiftWidths(key, newW){
   const i = COL_ORDER.indexOf(key);
   if(i < 0 || COL_FIXED[key]) return;   // 固定列不参与拖拽
 
-  const from = COLW[key];
+  const ws = COL_APPLIED;   // 拖拽基于当前渲染宽度（applied）；偏好等拖拽结束时再同步
+  const from = ws[key];
   const to = Math.max(COL_MIN[key], Math.round(newW));
   if(to === from) return;
   const over0 = colSum() - colAvail();   // 拖动前的溢出差额（必须先量，再改本列宽）
   let back = from - to;      // >0 = 本列变窄腾出的空间；<0 = 本列要变宽的量
-  COLW[key] = to;
+  ws[key] = to;
   if(back < 0){
     // 变宽：从右侧列依次借（不低于各自 COL_MIN），借不够的部分就让总宽增加
     let need = -back;
     for(let h = 1; h < COL_ORDER.length && need > 0; h++){
       const k = COL_ORDER[(i + h) % COL_ORDER.length];
       if(k === key || COL_FIXED[k]) continue;   // 固定列不让位
-      const can = Math.max(0, COLW[k] - COL_MIN[k]);   // 该列还能让出多少
+      const can = Math.max(0, ws[k] - COL_MIN[k]);   // 该列还能让出多少
       const take = Math.min(can, need);
-      COLW[k] -= take; need -= take;
+      ws[k] -= take; need -= take;
     }
     // need 仍有剩余 = 所有可让的列都到最小了 → 允许总宽超出容器（横向滚动）
     return;
@@ -2007,7 +2029,7 @@ function shiftWidths(key, newW){
   for(let h = 1; h < COL_ORDER.length && back > 0; h++){
     const k = COL_ORDER[(i + h) % COL_ORDER.length];
     if(k === key || COL_FIXED[k]) continue;   // 固定列不接空间
-    COLW[k] += back; back = 0;    // 剩余空间还给右侧邻列（总宽保持不变）
+    ws[k] += back; back = 0;    // 剩余空间还给右侧邻列（总宽保持不变）
   }
 }
 
@@ -2027,8 +2049,8 @@ function startColDrag(ev, key){
   ev.stopPropagation();
   const grip = ev.currentTarget;
   const startX = ev.clientX;
-  const startW = Math.round(COLW[key]);
-  COL_DRAG = {key, startX, startW, moved:false};
+  const startW = Math.round(COL_APPLIED ? COL_APPLIED[key] : COLW[key]);
+  COL_DRAG = {key, startX, startW, moved:false, applied0: Object.assign({}, COL_APPLIED)};
   document.body.classList.add('col-resizing');
   if(grip && grip.classList) grip.classList.add('dragging');
   const onMove = e => {
@@ -2038,7 +2060,7 @@ function startColDrag(ev, key){
     COL_DRAG.moved = true;
     const w = Math.max(COL_MIN[key], Math.round(COL_DRAG.startW + dx)); // 最小宽度硬约束
     shiftWidths(key, w);   // 相邻列互相让步，总宽尽量保持不变；都到最小了才出现横向滚动
-    applyCols();
+    paintCols();           // 拖拽中只重绘，不重算压缩（否则会和用户对着干）
   };
   const onUp = () => {
     document.removeEventListener('mousemove', onMove, true);
@@ -2046,8 +2068,22 @@ function startColDrag(ev, key){
     document.body.classList.remove('col-resizing');
     if(grip && grip.classList) grip.classList.remove('dragging');
     const moved = !!(COL_DRAG && COL_DRAG.moved);
+    const applied0 = COL_DRAG ? COL_DRAG.applied0 : null;
     COL_DRAG = null;
-    if(moved){ saveColW(); SORT_GUARD = Date.now() + 150; } // 拖拽结束瞬间合成的 click 不排序（150ms 内）
+    if(moved){
+      // 只把「本次拖动的差值」写回偏好：未动的列保持偏好原值，压缩态不会把偏好整体写小
+      COL_ORDER.forEach(k => {
+        const d = applied0 ? (COL_APPLIED[k] - (applied0[k] || 0)) : 0;
+        COLW[k] = Math.max(COL_MIN[k], COLW[k] + d);
+      });
+      Object.keys(COL_FIXED).forEach(k => { COLW[k] = COL_FIXED[k]; });
+      if(key === 'name'){
+        COLW.nameAuto = false;                    // 拖过名称列 = 固定它的偏好宽度（窗口变宽不再拉长）
+        COLW.name = COL_APPLIED.name;             // 名称列当前含自动余量，固定时把这个宽度一起记住
+      }
+      COL_FITW = colAvail();                      // 这个宽度下允许保留拖出来的溢出
+      saveColW(); SORT_GUARD = Date.now() + 150;  // 拖拽结束瞬间合成的 click 不排序（150ms 内）
+    }
   };
   document.addEventListener('mousemove', onMove, true);
   document.addEventListener('mouseup', onUp, true);
@@ -2057,6 +2093,7 @@ function startColDrag(ev, key){
 function resetColWidth(key){
   if(!COL_MIN[key] || COL_FIXED[key]) return;   // 固定列无复位
   COLW[key] = COL_DEF[key];
+  if(key === 'name') COLW.nameAuto = true;      // 名称列复位 = 恢复自动吃余量
   // 复位后重新配平：总和不足则补给名称列；超出容器则从最宽的列开始回收（不低于最小宽度）
   let sum = 0;
   COL_ORDER.forEach(k => { sum += COLW[k]; });
@@ -2078,13 +2115,18 @@ function resetColWidth(key){
 }
 
 function watchCols(){
+  let t = 0;
+  const schedule = () => {
+    clearTimeout(t);
+    t = setTimeout(() => { if(!COL_DRAG) applyCols(); }, 100);   // 防抖：拖窗口边框时别每像素都重排
+  };
   if(typeof ResizeObserver === 'function'){
     try{
-      const ro = new ResizeObserver(() => { if(COLW.nameAuto && !COL_DRAG) applyCols(); });
+      const ro = new ResizeObserver(schedule);
       ro.observe($('#tableWrap'));
     } catch(e){}
   }
-  window.addEventListener('resize', () => { if(COLW.nameAuto && !COL_DRAG) applyCols(); });
+  window.addEventListener('resize', schedule);
 }
 
 // ---------------- 排序 ----------------
