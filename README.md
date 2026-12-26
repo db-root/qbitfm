@@ -9,7 +9,7 @@ qBittorrent 不会主动扫描磁盘，飞牛影视/相册等应用删文件时�
 
 **qbitfm** 用 qBittorrent WebUI API 拿到每个种子的文件清单，逐条 `stat` 真实文件，把结果分成「完好 / 部分缺失 / 整包缺失（僵尸）」三类（仍在下载中的种子单独标为「未下完」，不误报），并在网页上一键删除僵尸种子。
 
-![概览](docs/images/overview.png)
+![概览](docs/screenshots/desktop/01-overview.png)
 
 ---
 
@@ -57,11 +57,13 @@ qBittorrent 不会主动扫描磁盘，飞牛影视/相册等应用删文件时�
 
 | 预览 |
 |---|
-| ![概览（顶部统计卡 + 筛选条 + 种子列表）](docs/images/overview.png) |
-| ![缺失明细（文件路径 + 大小、大小异常明细、行内操作）](docs/images/detail.png) |
-| ![按目录聚合（种子数 / 总体积 / 各状态数 / 缺失体积）](docs/images/dirs.png) |
-| ![连接设置（qBittorrent 连接、路径映射、配置备份）](docs/images/config-ui.png) |
-| ![路径不匹配引导（缺失保存路径 + 本机可见目录）](docs/images/path-banner.png) |
+| ![概览（顶部统计卡 + 筛选条 + 种子列表）](docs/screenshots/desktop/01-overview.png) |
+| ![缺失明细（文件路径 + 大小、大小异常明细、行内操作）](docs/screenshots/desktop/02-missing-detail.png) |
+| ![按目录聚合（种子数 / 总体积 / 各状态数 / 缺失体积）](docs/screenshots/desktop/03-by-directory.png) |
+| ![连接设置（qBittorrent 连接、路径映射、配置备份）](docs/screenshots/desktop/04-settings.png) |
+| ![路径不匹配引导（缺失保存路径 + 本机可见目录）](docs/screenshots/desktop/05-path-guide.png) |
+
+> 以上为桌面端（1920×1080）。平板（1600×1200）与手机（750×1624）每个场景各一张，见 [docs/screenshots](docs/screenshots) 下的 `tablet/`、`mobile/`。
 
 ---
 
@@ -361,7 +363,7 @@ go run . -config /tmp/qbitfm-dev.json
 
 页面顶栏点 **设置**，改的就是那个配置文件本身（保存 = 写回同一个文件）：
 
-![连接设置](docs/images/config-ui.png)
+![连接设置](docs/screenshots/desktop/04-settings.png)
 
 - 能改：`qbitUrl` / `qbitUser` / `qbitPass`（勾「清空密码并改用 IP 白名单」可切回免登录模式）、`listen`、`pathMap`、`sessionTTL`、`rotateGrace`、`timeoutSeconds`、`logRotateDays`
 - 只读展示：配置文件路径、访问令牌是否启用、令牌来源

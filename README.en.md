@@ -12,7 +12,7 @@ qBittorrent does not scan the disk on its own, and apps such as media servers or
 
 **qbitfm** reads each torrent's file list through the qBittorrent WebUI API, `stat`s every real file, classifies the result as **OK / partially missing / fully missing (zombie)**, and lets you delete zombie torrents from a single web page.
 
-![Overview](docs/images/overview.png)
+![Overview](docs/screenshots/desktop/01-overview.png)
 
 ---
 
@@ -59,11 +59,13 @@ So the goal is deliberately narrow: **answer one question as fast and safely as 
 
 | Screenshots |
 |---|
-| ![Overview (summary cards, filters and torrent list)](docs/images/overview.png) |
-| ![Missing-file detail (paths, sizes, size-mismatch detail and inline actions)](docs/images/detail.png) |
-| ![Group by directory (torrent count, total size, per-state counts, missing size)](docs/images/dirs.png) |
-| ![Settings (qBittorrent connection, path mapping and config backup)](docs/images/config-ui.png) |
-| ![Path-mismatch banner (missing save paths and locally visible directories)](docs/images/path-banner.png) |
+| ![Overview (summary cards, filters and torrent list)](docs/screenshots/desktop/01-overview.png) |
+| ![Missing-file detail (paths, sizes, size-mismatch detail and inline actions)](docs/screenshots/desktop/02-missing-detail.png) |
+| ![Group by directory (torrent count, total size, per-state counts, missing size)](docs/screenshots/desktop/03-by-directory.png) |
+| ![Settings (qBittorrent connection, path mapping and config backup)](docs/screenshots/desktop/04-settings.png) |
+| ![Path-mismatch banner (missing save paths and locally visible directories)](docs/screenshots/desktop/05-path-guide.png) |
+
+> Desktop (1920×1080) shown above. Each scene also has tablet (1600×1200) and mobile (750×1624) versions under [docs/screenshots](docs/screenshots) (`tablet/`, `mobile/`).
 
 ---
 
