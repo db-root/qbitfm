@@ -47,6 +47,8 @@ HTTP 状态码 `403`。
   "zombie": 1,
   "totalBytes": 6623000000000,
   "zombieBytes": 5990000000,
+  "savePathMissing": 0,
+  "localTopDirs": ["/vol1", "/vol2"],
   "items": [
     {
       "hash": "910070a3...",
@@ -80,6 +82,9 @@ HTTP 状态码 `403`。
 | `disabledCount` | 该种子 `priority == 0`（qBittorrent 里被设为「不下载」）的文件数；这类文件重新校验也补不回来，`POST /api/torrents/fill` 会先把它们恢复成 1 |
 | `missingFiles` | 最多 200 条；`missingCount` 是真实缺失数量 |
 | `sizeMismatchCount` / `sizeMismatchFiles` | 附加警示：只在 `progress >= 0.999` 且文件**存在**时比较 `os.Stat` 大小与 qbit 记录，不一致计入；最多 200 条，含 `path` / `expectedSize` / `actualSize`。不改变 `severity` 判定 |
+| `savePathMissing` | 条目 `savePath` 经 `pathMap` 翻译后在本机仍不存在的数量（`savePath` 为空的不计入；权限不足不算不存在）。用于提示「挂载路径和 qBittorrent 不一致」，不改变 `severity` 判定 |
+| `missingSavePaths` | 上述条目的 `savePath`（去重，最多 3 个），供界面横幅直接列出；没有缺失时省略 |
+| `localTopDirs` | 本机根目录下能看到的目录（已排除系统目录，排序后最多 12 个；读不到根目录时省略）。仅用于提示，不包含目录内容 |
 | `error` | 非空表示整体失败（例如连不上 qbit），此时 `items` 为空 |
 
 ---
@@ -312,6 +317,46 @@ curl -X POST 'http://127.0.0.1:18099/api/torrents/fill?token=xxx' \
 
 ```json
 {"error": "地址必须以 http:// 或 https:// 开头"}
+```
+
+### POST /api/pathmap/test
+
+检查路径映射在本机是否成立（只做 `os.Stat`，**不保存配置、不记操作日志、不读取目录内容**）。
+
+鉴权：与写操作同一套（`X-Token` / `Bearer`，或会话 Cookie + `X-Requested-With: qbitfm`）。方法只接受 `POST`（否则 405）。
+
+`Content-Type: application/json`：
+
+```json
+{"pathMap": {"/vol1/1000/qbittorrent/downloads": "/downloads"}}
+```
+
+`pathMap` 省略（或 `null`）= 使用当前已保存的 `pathMap`；也接受配置文件里的数组写法（`["/local:/remote"]`）。
+
+成功（HTTP 200）：
+
+```json
+{
+  "entries": [
+    {"local": "/vol1/1000/qbittorrent/downloads", "remote": "/downloads", "exists": true, "isDir": true}
+  ],
+  "samples": [
+    {"savePath": "/downloads/x", "resolved": "/vol1/1000/qbittorrent/downloads/x", "exists": false}
+  ],
+  "topDirs": ["/vol1", "/vol2"]
+}
+```
+
+| 字段 | 说明 |
+|---|---|
+| `entries` | 每条映射的本地路径检查结果（按本地路径排序）：`exists` 是否存在、`isDir` 是否目录 |
+| `samples` | 最近一次巡检结果里的 `savePath`（去重、最多 3 个）按本次 `pathMap` 翻译后的演练结果：`resolved` 与实际 `exists`；没有缓存巡检结果时为 `[]` |
+| `topDirs` | 本机根目录下能看到的目录（排除系统目录、最多 12 个），便于对齐挂载路径 |
+
+请求体不是合法 JSON 时返回 400：
+
+```json
+{"error": "请求体不是合法 JSON"}
 ```
 
 ### POST /api/config

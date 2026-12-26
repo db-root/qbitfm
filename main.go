@@ -192,8 +192,15 @@ type report struct {
 	Incomplete  int       `json:"incomplete"`
 	TotalBytes  int64     `json:"totalBytes"`
 	ZombieBytes int64     `json:"zombieBytes"`
-	Items       []item    `json:"items"`
-	Error       string    `json:"error,omitempty"`
+	// SavePathMissing 是 savePath 经 pathMap 翻译后在本机仍不存在的条目数：
+	// 用来识别「挂载路径和 qBittorrent 上报的 save_path 对不上」这种最常见事故。
+	SavePathMissing int `json:"savePathMissing"`
+	// MissingSavePaths 是上述条目的 savePath（去重，最多 3 个），给界面横幅直接列出。
+	MissingSavePaths []string `json:"missingSavePaths,omitempty"`
+	// LocalTopDirs 是本机根目录下能看到的目录（已排除系统目录），给界面提示用。
+	LocalTopDirs []string `json:"localTopDirs,omitempty"`
+	Items        []item   `json:"items"`
+	Error        string   `json:"error,omitempty"`
 }
 
 // maxMissingDetail 每个种子最多回传多少条缺失文件明细，避免整季包撑爆响应
@@ -514,12 +521,18 @@ func qbitPost(ctx context.Context, path string, form url.Values) error {
 func resolvePath(p string) string {
 	connMu.RLock()
 	defer connMu.RUnlock()
+	return translatePath(p, cfg.pathMap)
+}
+
+// translatePath 用给定的 pathMap 翻译路径；未命中时原样返回。
+// 调用方负责保证 pm 在使用期间不被改写（resolvePath 持读锁、/api/pathmap/test 用副本）。
+func translatePath(p string, pm map[string]string) string {
 	// 新语义：本地路径 → qBittorrent 内路径（按远端前缀最长匹配）
-	if out, ok := mapPath(p, cfg.pathMap, false); ok {
+	if out, ok := mapPath(p, pm, false); ok {
 		return out
 	}
 	// 兼容 0.8.6 及以前的旧方向：qBittorrent 内路径 → 本地路径
-	if out, ok := mapPath(p, cfg.pathMap, true); ok {
+	if out, ok := mapPath(p, pm, true); ok {
 		return out
 	}
 	return p
@@ -551,6 +564,86 @@ func mapPath(p string, m map[string]string, legacy bool) (string, bool) {
 		out = "/"
 	}
 	return out, true
+}
+
+// countSavePathMissing 统计「savePath 经 pathMap 翻译后在本机仍不存在」的条目数。
+// savePath 为空（或翻译结果为空）的条目不计入；权限不足不算「不存在」，同样不计入。
+// 这里只做 os.Stat，不改变任何 severity 判定。
+func countSavePathMissing(items []item) int {
+	n, _ := savePathMissingInfo(items)
+	return n
+}
+
+// savePathMissingInfo 返回（缺失条目数, 去重后的 savePath 列表，最多 3 个）。
+func savePathMissingInfo(items []item) (int, []string) {
+	n := 0
+	paths := make([]string, 0, 3)
+	seen := map[string]struct{}{}
+	for _, it := range items {
+		sp := strings.TrimSpace(it.SavePath)
+		if sp == "" {
+			continue
+		}
+		local := resolvePath(sp)
+		if local == "" {
+			continue
+		}
+		if _, err := os.Stat(local); err != nil && !os.IsPermission(err) {
+			n++
+			if _, dup := seen[sp]; !dup {
+				seen[sp] = struct{}{}
+				if len(paths) < 3 {
+					paths = append(paths, sp)
+				}
+			}
+		}
+	}
+	return n, paths
+}
+
+// maxLocalTopDirs 是巡检响应里带回的本机根目录数量上限。
+const maxLocalTopDirs = 12
+
+// localTopDirExclude 是根目录下不该展示给用户的系统目录（data 保留：飞牛/群晖的数据卷）。
+var localTopDirExclude = map[string]struct{}{
+	"bin": {}, "boot": {}, "dev": {}, "etc": {}, "home": {}, "lib": {}, "lib32": {}, "lib64": {},
+	"libx32": {}, "media": {}, "mnt": {}, "opt": {}, "proc": {}, "root": {}, "run": {}, "sbin": {},
+	"srv": {}, "sys": {}, "tmp": {}, "usr": {}, "var": {}, "lost+found": {}, "app": {}, "config": {},
+	"snap": {},
+}
+
+// filterTopDirs 把根目录名过滤成「/xxx」形式：排除系统目录、排序、截断到上限。
+func filterTopDirs(names []string) []string {
+	out := make([]string, 0, len(names))
+	for _, n := range names {
+		if n == "" {
+			continue
+		}
+		if _, bad := localTopDirExclude[n]; bad {
+			continue
+		}
+		out = append(out, "/"+n)
+	}
+	sort.Strings(out)
+	if len(out) > maxLocalTopDirs {
+		out = out[:maxLocalTopDirs]
+	}
+	return out
+}
+
+// localTopDirs 读「/」下的目录（不读目录内容），读不了就返回空，不影响巡检。
+func localTopDirs() []string {
+	ents, err := os.ReadDir("/")
+	if err != nil {
+		return nil
+	}
+	names := make([]string, 0, len(ents))
+	for _, e := range ents {
+		if e.IsDir() {
+			names = append(names, e.Name())
+		}
+	}
+	return filterTopDirs(names)
 }
 
 // pathExists 判断本机路径是否存在（用于识别旧版 pathMap 方向）。
@@ -698,6 +791,9 @@ func buildReport(ctx context.Context) *report {
 			rep.Error = fmt.Sprintf("无法读取下载目录 %s（没有访问权限）：请检查目录挂载/权限，或在「设置 → 路径映射」中将其映射到可访问的位置", dir)
 		}
 	}
+	// 路径不匹配提示：只统计，不改 severity；读根目录失败也不影响巡检。
+	rep.SavePathMissing, rep.MissingSavePaths = savePathMissingInfo(rep.Items)
+	rep.LocalTopDirs = localTopDirs()
 	rep.TookMs = time.Since(start).Milliseconds()
 	return rep
 }
@@ -2300,6 +2396,106 @@ func handleConfigSave(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// pathMapTestReq 是 POST /api/pathmap/test 的请求体。
+// pathMap 省略（或 null）= 用当前已保存的 pathMap。
+type pathMapTestReq struct {
+	PathMap *pathMapJSON `json:"pathMap"`
+}
+
+// pathMapEntry 是一条映射在本机的检查结果。
+type pathMapEntry struct {
+	Local  string `json:"local"`
+	Remote string `json:"remote"`
+	Exists bool   `json:"exists"`
+	IsDir  bool   `json:"isDir"`
+}
+
+// pathMapSample 是「最近一次巡检结果里的 savePath」按给定 pathMap 演练的结果。
+type pathMapSample struct {
+	SavePath string `json:"savePath"`
+	Resolved string `json:"resolved"`
+	Exists   bool   `json:"exists"`
+}
+
+type pathMapTestResp struct {
+	Entries []pathMapEntry  `json:"entries"`
+	Samples []pathMapSample `json:"samples"`
+	TopDirs []string        `json:"topDirs"`
+}
+
+// handlePathMapTest 只做检查（os.Stat），不写配置、不记操作日志、不读目录内容。
+func handlePathMapTest(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, 405, map[string]string{"error": "POST only"})
+		return
+	}
+	var req pathMapTestReq
+	if r.Body != nil {
+		dec := json.NewDecoder(io.LimitReader(r.Body, 64<<10))
+		if err := dec.Decode(&req); err != nil && err != io.EOF {
+			writeJSON(w, 400, map[string]string{"error": "请求体不是合法 JSON"})
+			return
+		}
+	}
+	pm := liveNow().pathMap
+	if req.PathMap != nil {
+		pm = map[string]string(*req.PathMap)
+	}
+
+	// entries 按本地路径排序，响应稳定便于界面逐行展示。
+	locals := make([]string, 0, len(pm))
+	for k := range pm {
+		locals = append(locals, k)
+	}
+	sort.Strings(locals)
+	entries := make([]pathMapEntry, 0, len(locals))
+	for _, local := range locals {
+		e := pathMapEntry{Local: local, Remote: pm[local]}
+		if local != "" {
+			if fi, err := os.Stat(local); err == nil {
+				e.Exists, e.IsDir = true, fi.IsDir()
+			}
+		}
+		entries = append(entries, e)
+	}
+
+	// samples：最近一次巡检结果里的 savePath（去重、最多 3 个），按本次 pathMap 翻译后 stat。
+	samples := make([]pathMapSample, 0, 3)
+	cacheMu.Lock()
+	rep := cacheRep
+	cacheMu.Unlock()
+	if rep != nil {
+		seen := map[string]struct{}{}
+		for _, it := range rep.Items {
+			sp := strings.TrimSpace(it.SavePath)
+			if sp == "" {
+				continue
+			}
+			if _, dup := seen[sp]; dup {
+				continue
+			}
+			seen[sp] = struct{}{}
+			resolved := translatePath(sp, pm)
+			s := pathMapSample{SavePath: sp, Resolved: resolved}
+			if resolved != "" {
+				if _, err := os.Stat(resolved); err == nil {
+					s.Exists = true
+				}
+			}
+			samples = append(samples, s)
+			if len(samples) >= 3 {
+				break
+			}
+		}
+	}
+
+	top := localTopDirs()
+	if top == nil {
+		top = []string{}
+	}
+	writeJSON(w, 200, pathMapTestResp{Entries: entries, Samples: samples, TopDirs: top})
+}
+
 // authOnly 包装只读接口：只校验身份，不要求 CSRF 头。
 func authOnly(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -2597,6 +2793,10 @@ func newMux() *http.ServeMux {
 
 	// 连接信息：只测试不保存
 	mux.HandleFunc("/api/config/test", authWrite(handleConfigTest))
+
+	// 路径映射检查：只读检查（不写配置、不记操作日志），但接口是 POST，
+	// 沿用写操作同一套鉴权（会话 Cookie 需带 X-Requested-With）。
+	mux.HandleFunc("/api/pathmap/test", authWrite(handlePathMapTest))
 
 	mux.HandleFunc("/api/torrents/delete", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
