@@ -1,7 +1,7 @@
 appname=qbitfm
 version=0.8.7
 display_name=qbitFM
-desc=<p><b>qbitFM 是一个 qBittorrent 种子体检工具</b>，专门解决「文件早就不在磁盘上，qBittorrent 还显示 100% 做种」的问题：影视/相册等应用删掉文件不会通知 qBittorrent，直到某天校验或手滑点「继续」又拖回几个 G，种子多了根本查不过来。</p><p>qbitFM 按 qBittorrent 的种子清单逐个检查文件是否还在，把种子分成 <b>完好 / 部分缺失 / 整包缺失（僵尸）/ 未下完</b> 四类，并提供：按目录聚合视图、缺失文件明细、文件大小异常提醒、一键重新校验、完整补齐缺失分片、暂停/继续、清理僵尸种子（默认只删种子不删文件）、访问令牌登录、中英双语与明暗主题。</p><p><b>使用前需要准备：</b>① 已有正在运行的 qBittorrent（开启 WebUI）；② 安装后在 qbitFM「设置 → qBittorrent 连接」填写 WebUI 地址和账号密码（或在 qBittorrent 中把本机 IP 加入 WebUI 白名单）；③ 在飞牛「应用中心 → qbitFM → 应用设置 → 授权目录」添加 qBittorrent 下载目录（<b>只读授权即可</b>，qbitFM 只读取/统计文件，不会修改或删除文件）。</p><p><b>安全说明：</b>本地运行、不联网、不采集任何数据，只访问你配置的 qBittorrent WebUI；删除种子操作都需二次确认且默认不删除文件；MIT 开源。</p><p><img src='https://typora.elisky.cn/typora/img/qbitfm-overview.jpg' alt='qbitFM 概览'></p><p><img src='https://typora.elisky.cn/typora/img/qbitfm-config-ui.jpg' alt='qBittorrent 连接设置'></p>
+desc=<p><b>qbitFM 是一个 qBittorrent 种子体检工具</b>，专门解决「文件早就不在磁盘上，qBittorrent 还显示 100% 做种」的问题：影视/相册等应用删掉文件不会通知 qBittorrent，直到某天校验或手滑点「继续」又拖回几个 G，种子多了根本查不过来。</p><p>qbitFM 按 qBittorrent 的种子清单逐个检查文件是否还在，把种子分成 <b>完好 / 部分缺失 / 整包缺失（僵尸）/ 未下完</b> 四类，并提供：按目录聚合视图、缺失文件明细、文件大小异常提醒、一键重新校验、完整补齐缺失分片、暂停/继续、清理僵尸种子（默认只删种子不删文件）、访问令牌登录、中英双语与明暗主题。</p><p><b>使用前需要准备：</b>① 已有正在运行的 qBittorrent（开启 WebUI）；② 安装后在 qbitFM「设置 → qBittorrent 连接」填写 WebUI 地址和账号密码（或在 qBittorrent 中把本机 IP 加入 WebUI 白名单）；③ 在飞牛「应用中心 → qbitFM → 应用设置 → 授权目录」添加 qBittorrent 下载目录（<b>只读授权即可</b>，qbitFM 只读取/统计文件，不会修改或删除文件）。</p><p><b>安全说明：</b>本地运行、不联网、不采集任何数据，只访问你配置的 qBittorrent WebUI；删除种子操作都需二次确认且默认不删除文件；MIT 开源。</p>
 source=thirdparty
 platform=x86
 maintainer=Eli
@@ -14,4 +14,4 @@ desktop_applaunchname=qbitfm.main
 service_port=${wizard_port}
 checkport=true
 ctl_stop=true
-changelog=ui/changelog.txt
+changelog="1. 新增导出：巡检结果可导出为 CSV / JSON（按当前筛选），勾选种子可导出 .torrent 文件（多个打包为 zip）。<br>2. 新增配置导出 / 导入（JSON，不含 qBittorrent 密码与访问令牌），换机器或重装后一键恢复。<br>3. 路径不匹配引导：种子保存目录在本机找不到时顶部直接提示，并可跳到路径映射设置；设置里新增「检查映射」。<br>4. 路径映射支持 docker-compose 风格「本地路径:容器内路径」写法（兼容旧写法），方向更正为本地路径 → 容器内路径。<br>5. 列表列宽随窗口宽度自适应；修复打开导出菜单会撑宽页面的问题。"
