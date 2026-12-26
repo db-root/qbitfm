@@ -59,10 +59,11 @@ So the goal is deliberately narrow: **answer one question as fast and safely as 
 
 | Screenshots |
 |---|
-| ![Missing-file detail](docs/images/detail.png) |
-| ![Delete confirmation](docs/images/delete-modal.png) |
-| ![Recheck entry inside the detail area](docs/images/recheck-detail.png) |
-| ![Recheck dialog with stated costs](docs/images/recheck-confirm.png) |
+| ![Overview (summary cards, filters and torrent list)](docs/images/overview.png) |
+| ![Missing-file detail (paths, sizes, size-mismatch detail and inline actions)](docs/images/detail.png) |
+| ![Group by directory (torrent count, total size, per-state counts, missing size)](docs/images/dirs.png) |
+| ![Settings (qBittorrent connection, path mapping and config backup)](docs/images/config-ui.png) |
+| ![Path-mismatch banner (missing save paths and locally visible directories)](docs/images/path-banner.png) |
 
 ---
 

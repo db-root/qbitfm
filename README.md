@@ -57,11 +57,11 @@ qBittorrent 不会主动扫描磁盘，飞牛影视/相册等应用删文件时�
 
 | 预览 |
 |---|
-| ![缺失明细](docs/images/detail.png) |
-| ![删除确认](docs/images/delete-modal.png) |
-| ![补齐 / 强制校验（展开明细里的二级入口）](docs/images/recheck-detail.png) |
-| ![补齐确认框（写明代价）](docs/images/recheck-confirm.png) |
-| ![连接设置（查看 / 测试 / 修改 qBittorrent 连接信息）](docs/images/config-ui.png) |
+| ![概览（顶部统计卡 + 筛选条 + 种子列表）](docs/images/overview.png) |
+| ![缺失明细（文件路径 + 大小、大小异常明细、行内操作）](docs/images/detail.png) |
+| ![按目录聚合（种子数 / 总体积 / 各状态数 / 缺失体积）](docs/images/dirs.png) |
+| ![连接设置（qBittorrent 连接、路径映射、配置备份）](docs/images/config-ui.png) |
+| ![路径不匹配引导（缺失保存路径 + 本机可见目录）](docs/images/path-banner.png) |
 
 ---
 
