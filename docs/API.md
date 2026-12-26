@@ -439,6 +439,69 @@ curl -X POST 'http://127.0.0.1:18099/api/torrents/fill?token=xxx' \
 - **只有连接信息真的变了才清登录态**（换掉 Cookie Jar 并置 `loggedIn=false`），下一次请求用新账号重新登录；只改服务设置不影响正在用的 qbit 会话
 - 保存成功后 `/api/audit` 的 60 秒缓存立即失效，下一次巡检即按新配置执行
 
+### GET /api/config/export
+
+导出当前生效配置（与 `GET /api/config` 回显一致）为 JSON 文件下载，换机器 / 重装后可交给导入接口恢复。
+只读接口，登录态即可（`authOnly`，不要求 CSRF 头），不记操作日志；非 GET/HEAD 返回 405。
+
+响应头：`Content-Type: application/json; charset=utf-8`、
+`Content-Disposition: attachment; filename="qbitfm-config-YYYYMMDD-HHmm.json"`。
+
+```json
+{
+  "app": "qbitfm",
+  "kind": "config-export",
+  "version": 1,
+  "exportedAt": "2026-12-26T11:00:00+08:00",
+  "config": {
+    "listen": "0.0.0.0:18099",
+    "qbitUrl": "http://127.0.0.1:10001",
+    "qbitUser": "",
+    "pathMap": {"/vol1/1000/qbittorrent/downloads": "/downloads"},
+    "sessionTTL": "168h",
+    "rotateGrace": "10m",
+    "timeoutSeconds": 30,
+    "logRotateDays": 7
+  }
+}
+```
+
+**导出文件绝不包含 qBittorrent 密码、访问令牌或 `hasPass` 等敏感字段**（即使当前配置已设置密码）；未鉴权 403。
+
+### POST /api/config/import
+
+导入上面这种导出文档（**只接受导出文档结构**，扁平的配置文件对象直接 400）。写操作（`authWrite`：会话 Cookie 需带 `X-Requested-With: qbitfm`，或 `X-Token`）；非 POST 返回 405。
+
+校验规则与 `POST /api/config` 同一套（listen 格式、qbitUrl 格式、时长、`timeoutSeconds` 1..3600、`logRotateDays` 1..30、`pathMap` 解析）；**先全量校验再写盘**，任一项非法整份不生效（配置文件一个字节都不改）。
+
+安全边界：
+
+- 请求体任何层级出现 `qbitPass` / `token` / `hasPass` 等密码或令牌字段 → 直接 400，文案「导出文件不应包含密码或令牌，请勿导入此类文件」；**不允许通过导入设置密码**
+- 未知字段一律 400，不做静默忽略；`config` 里 8 个字段缺任何一个 → 400「配置项缺失」
+- `app`/`kind`/`version` 缺失或 `version != 1` → 400「不是 qbitFM 导出的配置文件」
+- 导入不改动访问令牌文件，也**不改动原有 `qbitPass`**（保留当前密码）
+
+成功响应 = 设置界面同款结构（`connView` 全部字段：`listen` / `qbitUrl` / `qbitUser` / `hasPass` / `pathMap` / `sessionTTL` / `rotateGrace` / `timeoutSeconds` / `logRotateDays` / `canWrite` …）+ `ok` / `saved` / `applied` / `restartRequired`：
+
+```json
+{"ok":1,"saved":true,"applied":true,"restartRequired":true,"listen":"0.0.0.0:18099",
+ "qbitUrl":"http://127.0.0.1:10001","qbitUser":"","hasPass":true,"pathMap":{},
+ "sessionTTL":"168h","rotateGrace":"10m","timeoutSeconds":30,"logRotateDays":7,
+ "source":"file","configPath":"/config/qbitfm.json","canWrite":true,"authMode":"whitelist",
+ "tokenEnabled":true,"configError":"","readonlyReason":"","listenLocked":false}
+```
+
+热字段（qbitUrl/qbitUser/pathMap/sessionTTL/rotateGrace/timeoutSeconds/logRotateDays）立即生效并写盘；`listen` 写盘后需重启进程才生效（`restartRequired=true`，同 `/api/config`）。
+
+| 情况 | 状态码 | Body |
+|---|---|---|
+| 导入成功 | 200 | 见上 |
+| 敏感字段 / 未知字段 / 缺字段 / 参数非法 / 文档标记不对 | 400 | `{"error":"..."}`；配置文件不变 |
+| 配置目录不可写 | 409 | `{"error":"配置目录不可写：..."}` |
+| 写盘失败 | 500 | `{"error":"写入配置文件失败：..."}` |
+| 未鉴权 / 缺 CSRF 头 | 403 | `{"error":"token 无效"}` / CSRF 提示 |
+| 非 POST | 405 | `{"error":"POST only"}` |
+
 ---
 
 ## GET /api/logs

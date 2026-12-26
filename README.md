@@ -373,6 +373,7 @@ go run . -config /tmp/qbitfm-dev.json
 - 配置文件本身有毛病（坏 JSON、字段类型错）时，设置页会显示「配置文件有问题：…」，同时启动日志与 `/api/session` 的 `configError` 里也有
 - 界面**没有**、也不会有「关闭鉴权」开关
 - 密码只落在配置文件里（权限 `0600`，原子写入），接口只返回「是否已设置」布尔值，日志里也不会出现
+- 设置底部有「**导出配置 / 导入配置**」：把当前生效设置导出为 JSON（换机器 / 重装后导入恢复）；导出文件**不含 qBittorrent 密码与访问令牌**，导入也不改原密码，遇到含密码 / 令牌的文件会直接拒绝
 
 > 容器是 `read_only: true`，所以**必须把可写目录挂到 `/config`** 才能保存；没挂时界面照样能打开、能测试，但输入框禁用并提示原因（只读）。挂载方法见 [docs/DEPLOY.md](docs/DEPLOY.md#用界面改连接信息v040)。
 
@@ -400,6 +401,8 @@ go run . -config /tmp/qbitfm-dev.json
 | GET | `/api/config` | 查看配置文件内容（listen / qbit 地址 / 用户名 / 是否已设密码 / pathMap / TTL / 超时 / 能否保存 / configError），不回显密码 |
 | POST | `/api/config/test` | 只测试连接，JSON 体 `{qbitUrl,qbitUser,qbitPass}`；失败也返回 200 + 可读原因 |
 | POST | `/api/config` | 保存到配置文件并立即生效（可带 `listen`/`pathMap`/`sessionTTL`/`rotateGrace`/`timeoutSeconds`/`logRotateDays`/`clearPass`）；非法值 400、目录不可写 409 |
+| GET | `/api/config/export` | 导出当前生效配置为 JSON 下载（不含 qbit 密码与访问令牌）；只读、不记操作日志 |
+| POST | `/api/config/import` | 导入导出的配置 JSON（只接受导出文档结构；含密码/令牌/未知字段直接 400，全量校验后原子落盘，保留原 qbitPass） |
 | POST | `/api/pathmap/test` | 检查路径映射在本机是否成立（只 `os.Stat`，不保存、不记操作日志）；JSON 体 `{pathMap}`，省略则用当前配置 |
 | GET | `/api/logs` | 最近 `days` 天（默认 7，1..30）操作日志条目数组；需要鉴权 |
 | GET | `/api/logs/download?days=1\|15\|30` | 按时间窗下载操作日志（明文 + 压缩归档合并 zip，`qbitfm-logs-YYYYMMDD.zip`）；需要鉴权 |

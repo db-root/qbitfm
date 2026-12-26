@@ -2410,9 +2410,14 @@ func handleConfigGet(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 405, map[string]string{"error": "GET only"})
 		return
 	}
-	live := liveNow()
+	writeJSON(w, 200, connViewOf(liveNow()))
+}
+
+// connViewOf 从运行中配置构造设置界面的回显结构（GET /api/config 与导入响应共用）。
+// 永不含密码，只有 hasPass 布尔。
+func connViewOf(live liveConfig) connView {
 	canWrite, reason := configWritable(live.configFile)
-	writeJSON(w, 200, connView{
+	return connView{
 		Source:         live.source,
 		ConfigPath:     live.configFile,
 		CanWrite:       canWrite,
@@ -2430,7 +2435,7 @@ func handleConfigGet(w http.ResponseWriter, r *http.Request) {
 		ConfigError:    live.configError,
 		ReadonlyReason: reason,
 		ListenLocked:   isFnosPackage(),
-	})
+	}
 }
 
 func decodeConnReq(r *http.Request) (connReq, error) {
@@ -2614,6 +2619,257 @@ func handleConfigSave(w http.ResponseWriter, r *http.Request) {
 		"restartRequired": restart,
 		"listen":          doc.Listen,
 		"test":            test,
+	})
+}
+
+// ---------------- 配置导出 / 导入（JSON，不含 qbit 密码与访问令牌） ----------------
+//
+// 导出文件只带换机器 / 重装后需要手填的全部非敏感项：监听地址、qBit 地址与用户名、
+// 路径映射、会话与日志参数。qbitPass、访问令牌、hasPass 一律不导出；
+// 导入时出现这些字段（或任何未知字段）直接 400，绝不静默忽略，也绝不允许通过导入设置密码。
+
+const (
+	configExportApp     = "qbitfm"
+	configExportKind    = "config-export"
+	configExportVersion = 1
+)
+
+// configExportConfig 是导出文档里的 config 对象：只有非敏感字段。
+// 新增敏感配置时绝不能往这里加字段。
+type configExportConfig struct {
+	Listen         string            `json:"listen"`
+	QbitURL        string            `json:"qbitUrl"`
+	QbitUser       string            `json:"qbitUser"`
+	PathMap        map[string]string `json:"pathMap"`
+	SessionTTL     string            `json:"sessionTTL"`
+	RotateGrace    string            `json:"rotateGrace"`
+	TimeoutSeconds int               `json:"timeoutSeconds"`
+	LogRotateDays  int               `json:"logRotateDays"`
+}
+
+// configExportDoc 是导出文件 / 导入请求的完整文档结构。
+type configExportDoc struct {
+	App        string             `json:"app"`
+	Kind       string             `json:"kind"`
+	Version    int                `json:"version"`
+	ExportedAt string             `json:"exportedAt"`
+	Config     configExportConfig `json:"config"`
+}
+
+// configExportConfigKeys 是 config 对象里必须出现的全部字段（缺一即 400「配置项缺失」）。
+var configExportConfigKeys = map[string]struct{}{
+	"listen":         {},
+	"qbitUrl":        {},
+	"qbitUser":       {},
+	"pathMap":        {},
+	"sessionTTL":     {},
+	"rotateGrace":    {},
+	"timeoutSeconds": {},
+	"logRotateDays":  {},
+}
+
+// configSensitiveKeys 是绝不允许出现在导出 / 导入文件里的敏感字段名（小写比较）。
+var configSensitiveKeys = map[string]struct{}{
+	"qbitpass":     {},
+	"qbitpassword": {},
+	"token":        {},
+	"accesstoken":  {},
+	"access_token": {},
+	"haspass":      {},
+	"pass":         {},
+	"password":     {},
+}
+
+func isSensitiveConfigKey(k string) bool {
+	_, ok := configSensitiveKeys[strings.ToLower(strings.TrimSpace(k))]
+	return ok
+}
+
+func sensitiveImportError(field string) string {
+	return fmt.Sprintf("导出文件不应包含密码或令牌，请勿导入此类文件（发现字段 %s）", field)
+}
+
+// handleConfigExport 导出当前生效配置（liveNow）：与设置界面看到的值一致。
+// 只读接口，不记操作日志；永不含 qbitPass / 访问令牌。
+func handleConfigExport(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		writeJSON(w, 405, map[string]string{"error": "GET only"})
+		return
+	}
+	live := liveNow()
+	pm := make(map[string]string, len(live.pathMap))
+	for k, v := range live.pathMap {
+		pm[k] = v
+	}
+	doc := configExportDoc{
+		App:        configExportApp,
+		Kind:       configExportKind,
+		Version:    configExportVersion,
+		ExportedAt: time.Now().Format(time.RFC3339),
+		Config: configExportConfig{
+			Listen:         live.addr,
+			QbitURL:        live.qbit,
+			QbitUser:       live.user,
+			PathMap:        pm,
+			SessionTTL:     compactDuration(live.sessionTTL),
+			RotateGrace:    compactDuration(live.rotateGrace),
+			TimeoutSeconds: int(live.timeout / time.Second),
+			LogRotateDays:  live.logRotateDays,
+		},
+	}
+	buf, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		writeJSON(w, 500, map[string]string{"error": "生成导出文件失败"})
+		return
+	}
+	buf = append(buf, '\n')
+	name := "qbitfm-config-" + time.Now().Format("20060102-1504") + ".json"
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=\"%s\"", name))
+	w.Header().Set("Content-Length", strconv.Itoa(len(buf)))
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(buf)
+}
+
+// configImportResp 是 POST /api/config/import 的响应：connView 同款设置结构 + 导入结果。
+type configImportResp struct {
+	connView
+	OK              int  `json:"ok"`
+	Saved           bool `json:"saved"`
+	Applied         bool `json:"applied"`
+	RestartRequired bool `json:"restartRequired"`
+}
+
+// handleConfigImport 导入配置导出文件。只接受导出文档结构（app/kind/version/config），
+// 全量校验通过后才写盘（原子性：任何一处非法整份不生效）；不动 token 文件、保留原 qbitPass。
+func handleConfigImport(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, 405, map[string]string{"error": "POST only"})
+		return
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, 64<<10))
+	if err != nil {
+		writeJSON(w, 400, map[string]string{"error": "读取请求体失败"})
+		return
+	}
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(body, &top); err != nil || top == nil {
+		writeJSON(w, 400, map[string]string{"error": "请求体不是合法 JSON"})
+		return
+	}
+	// 敏感字段优先报：明确告诉用户导出文件不该带密码 / 令牌。
+	for k := range top {
+		if isSensitiveConfigKey(k) {
+			writeJSON(w, 400, map[string]string{"error": sensitiveImportError(k)})
+			return
+		}
+	}
+	for k := range top {
+		switch k {
+		case "app", "kind", "version", "exportedAt", "config":
+		default:
+			writeJSON(w, 400, map[string]string{"error": fmt.Sprintf("未知字段 %q：不是 qbitFM 导出的配置文件", k)})
+			return
+		}
+	}
+	badExport := "不是 qbitFM 导出的配置文件"
+	var app, kind string
+	if raw, ok := top["app"]; !ok || json.Unmarshal(raw, &app) != nil || app != configExportApp {
+		writeJSON(w, 400, map[string]string{"error": badExport})
+		return
+	}
+	if raw, ok := top["kind"]; !ok || json.Unmarshal(raw, &kind) != nil || kind != configExportKind {
+		writeJSON(w, 400, map[string]string{"error": badExport})
+		return
+	}
+	var version int
+	if raw, ok := top["version"]; !ok || json.Unmarshal(raw, &version) != nil || version != configExportVersion {
+		writeJSON(w, 400, map[string]string{"error": badExport})
+		return
+	}
+	rawCfg, ok := top["config"]
+	if !ok {
+		writeJSON(w, 400, map[string]string{"error": "配置项缺失：缺少 config"})
+		return
+	}
+	var cfgMap map[string]json.RawMessage
+	if err := json.Unmarshal(rawCfg, &cfgMap); err != nil || cfgMap == nil {
+		writeJSON(w, 400, map[string]string{"error": "config 不是合法对象"})
+		return
+	}
+	for k := range cfgMap {
+		if isSensitiveConfigKey(k) {
+			writeJSON(w, 400, map[string]string{"error": sensitiveImportError(k)})
+			return
+		}
+	}
+	for k := range cfgMap {
+		if _, ok := configExportConfigKeys[k]; !ok {
+			writeJSON(w, 400, map[string]string{"error": fmt.Sprintf("未知配置项 %q：不是 qbitFM 导出的配置文件", k)})
+			return
+		}
+	}
+	// 字段缺失按固定顺序报，提示稳定可测。
+	for _, k := range []string{"listen", "qbitUrl", "qbitUser", "pathMap", "sessionTTL", "rotateGrace", "timeoutSeconds", "logRotateDays"} {
+		if _, ok := cfgMap[k]; !ok {
+			writeJSON(w, 400, map[string]string{"error": "配置项缺失：缺少 " + k})
+			return
+		}
+	}
+	var imp configExportConfig
+	if err := json.Unmarshal(rawCfg, &imp); err != nil {
+		writeJSON(w, 400, map[string]string{"error": "配置项类型不对：" + err.Error()})
+		return
+	}
+	qbitURL, err := normalizeQbitURL(imp.QbitURL)
+	if err != nil {
+		writeJSON(w, 400, map[string]string{"error": err.Error()})
+		return
+	}
+	live := liveNow()
+	if canWrite, reason := configWritable(live.configFile); !canWrite {
+		writeJSON(w, 409, map[string]string{"error": "配置目录不可写：" + reason})
+		return
+	}
+	doc := configDoc{
+		Listen:         strings.TrimSpace(imp.Listen),
+		QbitURL:        qbitURL,
+		QbitUser:       strings.TrimSpace(imp.QbitUser),
+		QbitPass:       live.pass, // 导入永不改密码：保留原值
+		PathMap:        imp.PathMap,
+		SessionTTL:     strings.TrimSpace(imp.SessionTTL),
+		RotateGrace:    strings.TrimSpace(imp.RotateGrace),
+		TimeoutSeconds: imp.TimeoutSeconds,
+		LogRotateDays:  imp.LogRotateDays,
+	}
+	if isFnosPackage() && doc.Listen != live.addr {
+		writeJSON(w, 400, map[string]string{"error": "飞牛应用商店版端口由安装向导设置，界面不可修改；如需改端口请卸载后重新安装"})
+		return
+	}
+	if err := validateConfigDoc(doc); err != nil {
+		writeJSON(w, 400, map[string]string{"error": err.Error()})
+		return
+	}
+	if err := writeConfigFile(live.configFile, doc); err != nil {
+		writeJSON(w, 500, map[string]string{"error": "写入配置文件失败：" + err.Error()})
+		return
+	}
+	applyLive(doc)
+	qbitChanged := doc.QbitURL != live.qbit || doc.QbitUser != live.user || doc.QbitPass != live.pass
+	if qbitChanged {
+		resetQbitSession()
+	}
+	cacheMu.Lock()
+	cacheRep = nil
+	cacheMu.Unlock()
+	restart := doc.Listen != live.addr
+	writeJSON(w, 200, configImportResp{
+		connView:        connViewOf(liveNow()),
+		OK:              1,
+		Saved:           true,
+		Applied:         true,
+		RestartRequired: restart,
 	})
 }
 
@@ -3014,6 +3270,11 @@ func newMux() *http.ServeMux {
 
 	// 连接信息：只测试不保存
 	mux.HandleFunc("/api/config/test", authWrite(handleConfigTest))
+
+	// 配置导出 / 导入：导出只读（GET，不记操作日志，不含密码与令牌）；
+	// 导入是写操作（POST，需 CSRF 头），原子校验后才落盘。
+	mux.HandleFunc("/api/config/export", authOnly(handleConfigExport))
+	mux.HandleFunc("/api/config/import", authWrite(handleConfigImport))
 
 	// 路径映射检查：只读检查（不写配置、不记操作日志），但接口是 POST，
 	// 沿用写操作同一套鉴权（会话 Cookie 需带 X-Requested-With）。

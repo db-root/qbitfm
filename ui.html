@@ -271,6 +271,8 @@
   .dim{color:var(--dim)}
   input[type=checkbox]{accent-color:var(--accent)}
   .modal-bg{position:fixed;inset:0;background:var(--overlay);display:flex;align-items:center;justify-content:center;z-index:20;padding:20px;overflow:hidden}
+  /* 通用确认弹窗要能盖在设置弹窗之上（两者都是 .modal-bg），否则从设置里弹出的确认框点不到按钮 */
+  #modal{z-index:30}
   @media (max-height:560px){.modal-bg{padding:8px}.modal{max-height:calc(100dvh - 16px)}}
   .modal-bg[hidden]{display:none}
   /* 弹窗自己不滚：flex 列 + overflow:hidden 保住四角圆角，
@@ -603,6 +605,18 @@
         </div>
         <div class="ro" id="rotRO"></div>
       </section>
+
+      <!-- ④ 配置备份：导出 / 导入（不含 qBittorrent 密码与访问令牌） -->
+      <section class="cfgsec" id="secBackup">
+        <h4 data-i18n="cfgSecBackup">配置备份</h4>
+        <div class="secHint" data-i18n="cfgSecBackupHint">把当前生效的设置导出为 JSON 文件，换机器或重装后可导入恢复。导出文件不包含 qBittorrent 密码和访问令牌。</div>
+        <input id="cfgImportFile" type="file" accept=".json,application/json" hidden>
+        <div class="mActions" style="justify-content:flex-start">
+          <button id="cfgExportBtn" data-i18n="cfgExportBtn">导出配置</button>
+          <button id="cfgImportBtn" data-i18n="cfgImportBtn">导入配置</button>
+        </div>
+        <div class="res" id="bakRes"></div>
+      </section>
     </div>
     <div class="mActions">
       <button id="cfgCancel" data-i18n="cfgClose">关闭</button>
@@ -792,6 +806,25 @@ const I18N = {
     cfgSecQbitHint: '密码留空表示不修改；勾选下面那项会清空账号密码并切回 IP 白名单。',
     cfgSecToken: '访问令牌',
     cfgSecTokenHint: '这里只是展示；换新令牌用下面的轮换表单。',
+    cfgSecBackup: '配置备份',
+    cfgSecBackupHint: '把当前生效的设置导出为 JSON 文件，换机器或重装后可导入恢复。导出文件不包含 qBittorrent 密码和访问令牌。',
+    cfgExportBtn: '导出配置',
+    cfgImportBtn: '导入配置',
+    cfgExporting: '正在导出…',
+    cfgExportDone: '已导出：{name}',
+    cfgExportFail: '导出失败：{msg}',
+    cfgImportBadJson: '文件不是合法的 JSON：{msg}',
+    cfgImportConfirmTitle: '确认导入配置',
+    cfgImportLine: 'qBittorrent 地址：{url}（用户名：{user}）',
+    cfgImportListen: '监听地址：{listen}',
+    cfgImportPathmap: '路径映射：{n} 条',
+    cfgImportDur: '会话有效期 {ttl}，旧令牌宽限期 {grace}，超时 {timeout} 秒，日志保留 {days} 天',
+    cfgImportNoSecrets: '不会导入 qBittorrent 密码和访问令牌（保留当前已设置的密码与令牌）。',
+    cfgImportOverwrite: '确认后将立即覆盖当前服务与连接设置，无需重启即可生效（监听地址例外）。',
+    cfgImportOk: '确认导入',
+    cfgImportSaved: '配置已导入并生效',
+    cfgImportSavedRestart: '配置已导入；监听地址已更改，需重启进程后生效',
+    cfgImportFail: '导入失败：{msg}',
     svcSave: '保存服务设置',
     qbSave: '保存连接信息',
     svcSaved: '服务设置已保存并生效',
@@ -1063,6 +1096,25 @@ const I18N = {
     cfgSecQbitHint: 'Leave the password blank to keep it; ticking the option below clears the credentials and falls back to the IP whitelist.',
     cfgSecToken: 'Access token',
     cfgSecTokenHint: 'Read-only summary. Use the rotation form below to issue a new token.',
+    cfgSecBackup: 'Configuration backup',
+    cfgSecBackupHint: 'Export the current settings as a JSON file and import it to restore them on another machine or after reinstalling. The export never contains the qBittorrent password or the access token.',
+    cfgExportBtn: 'Export config',
+    cfgImportBtn: 'Import config',
+    cfgExporting: 'Exporting…',
+    cfgExportDone: 'Exported: {name}',
+    cfgExportFail: 'Export failed: {msg}',
+    cfgImportBadJson: 'The file is not valid JSON: {msg}',
+    cfgImportConfirmTitle: 'Confirm config import',
+    cfgImportLine: 'qBittorrent URL: {url} (user: {user})',
+    cfgImportListen: 'Listen address: {listen}',
+    cfgImportPathmap: 'Path mappings: {n}',
+    cfgImportDur: 'Session TTL {ttl}, rotate grace {grace}, timeout {timeout}s, log retention {days} days',
+    cfgImportNoSecrets: 'The qBittorrent password and access token are not imported (the current password and token are kept).',
+    cfgImportOverwrite: 'Confirming immediately overwrites the current service and connection settings (the listen address takes effect after a restart).',
+    cfgImportOk: 'Import',
+    cfgImportSaved: 'Configuration imported and applied',
+    cfgImportSavedRestart: 'Configuration imported; listen address changed, restart the process to apply',
+    cfgImportFail: 'Import failed: {msg}',
     svcSave: 'Save service settings',
     qbSave: 'Save connection',
     svcSaved: 'Service settings saved',
@@ -2551,12 +2603,16 @@ function cfgBusy(b){
     el.disabled = b || ro;
     el.style.display = ro ? 'none' : '';
   });
+  const imp = $('#cfgImportBtn');
+  if(imp) imp.disabled = b || ro;
+  const exp = $('#cfgExportBtn');
+  if(exp) exp.disabled = b;
 }
 
 async function openCfg(){
   $('#cfgModal').hidden = false;
   resSet('#cfgRes', t('cfgReading'));
-  resSet('#svcRes', ''); resSet('#qbRes', ''); resSet('#rotRes', '');
+  resSet('#svcRes', ''); resSet('#qbRes', ''); resSet('#rotRes', ''); resSet('#bakRes', '');
   const pmr = $('#pmRes');
   if(pmr){ pmr.hidden = true; pmr.innerHTML = ''; pmr.className = 'pmres'; }
   cfgBusy(true);
@@ -2612,6 +2668,9 @@ function fillCfg(c){
   if(ll){ ll.hidden = !listenLocked; ll.textContent = listenLocked ? t('cfgListenLocked') : ''; }
   if(listenLocked) $('#cfgListen').disabled = true;
   ['#svcSave', '#qbSave'].forEach(s => { $(s).disabled = ro; $(s).style.display = ro ? 'none' : ''; });
+  // 配置备份：只读时仍可导出，导入禁用（沿用只读提示）。
+  const impBtn = $('#cfgImportBtn');
+  if(impBtn) impBtn.disabled = ro;
   $('#cfgRO').style.display = ro ? 'block' : 'none';
   $('#cfgRO').textContent = ro
     ? t('cfgRO', {reason: c.readonlyReason || t('cfgROFallback')})
@@ -2820,6 +2879,75 @@ async function saveQbit(){
   }
 }
 
+// ================= 配置备份：导出 / 导入（不含密码与访问令牌） =================
+// 导出走 GET /api/config/export（同源 Cookie 即可）：直接触发浏览器下载。
+async function exportConfig(){
+  resSet('#bakRes', t('cfgExporting'));
+  try {
+    const r = await fetch('/api/config/export', {credentials:'same-origin'});
+    if(!r.ok){
+      let msg = 'HTTP ' + r.status;
+      try { const j = await r.json(); msg = (j && (j.error || j.message)) || msg; } catch(e){}
+      throw new Error(msg);
+    }
+    const blob = await r.blob();
+    const cd = r.headers.get('Content-Disposition') || '';
+    const m = /filename="?([^";]+)"?/.exec(cd);
+    const name = m ? m[1] : 'qbitfm-config.json';
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    resSet('#bakRes', t('cfgExportDone', {name}), true);
+  } catch(e){
+    resSet('#bakRes', t('cfgExportFail', {msg: e.message}), false);
+  }
+}
+
+// 导入：先读文件解析 JSON，再用确认弹窗展示关键项摘要（并注明不导入密码与令牌），
+// 确认后 POST /api/config/import；严格校验都在后端，错误文案原样展示。
+async function importConfigFile(file){
+  if(!CFG || !CFG.canWrite) return resSet('#bakRes', t('cfgROSaveFail'), false);
+  let obj;
+  try {
+    const text = await file.text();
+    obj = JSON.parse(text);
+  } catch(e){
+    return resSet('#bakRes', t('cfgImportBadJson', {msg: e.message}), false);
+  }
+  const c = (obj && typeof obj === 'object' && obj.config && typeof obj.config === 'object') ? obj.config : {};
+  const pmN = (c.pathMap && typeof c.pathMap === 'object') ? Object.keys(c.pathMap).length : 0;
+  const head = '<div class="mono" style="line-height:1.9">' +
+    escapeHtml(t('cfgImportLine', {url: c.qbitUrl || '-', user: c.qbitUser || '-'})) + '<br>' +
+    escapeHtml(t('cfgImportListen', {listen: c.listen || '-'})) + '<br>' +
+    escapeHtml(t('cfgImportPathmap', {n: pmN})) + '<br>' +
+    escapeHtml(t('cfgImportDur', {
+      ttl: c.sessionTTL || '-', grace: c.rotateGrace || '-',
+      timeout: (c.timeoutSeconds == null ? '-' : c.timeoutSeconds),
+      days: (c.logRotateDays == null ? '-' : c.logRotateDays)
+    })) +
+    '</div>';
+  const r = await askConfirm({
+    title: t('cfgImportConfirmTitle'),
+    head: head,
+    cost: t('cfgImportNoSecrets'),
+    bullets: [t('cfgImportOverwrite')],
+    okText: t('cfgImportOk')
+  });
+  if(!r.ok) return;
+  if(!CFG || !CFG.canWrite) return resSet('#bakRes', t('cfgROSaveFail'), false);
+  try {
+    const resp = await api('/api/config/import', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(obj)});
+    // 响应带回设置同款结构：直接刷新界面状态（含 canWrite / hasPass 等）
+    CFG = resp;
+    fillCfg(CFG);
+    resSet('#bakRes', t(resp && resp.restartRequired ? 'cfgImportSavedRestart' : 'cfgImportSaved'), true);
+  } catch(e){
+    resSet('#bakRes', t('cfgImportFail', {msg: e.message}), false);
+  }
+}
+
 // ================= 操作日志弹窗（近 7 天展示 + 1/15/30 天下载） =================
 function logActionLabel(a){
   const map = {delete:'logActDelete', recheck:'logActRecheck', fill:'logActFill', pause:'logActPause', resume:'logActResume'};
@@ -2869,6 +2997,16 @@ $('#cfgBtn').onclick = openCfg;
 $('#cfgCancel').onclick = cfgClose;
 $('#svcSave').onclick = saveService;
 $('#qbSave').onclick = saveQbit;
+$('#cfgExportBtn').onclick = exportConfig;
+$('#cfgImportBtn').onclick = () => {
+  if(!CFG || !CFG.canWrite) return resSet('#bakRes', t('cfgROSaveFail'), false);
+  const f = $('#cfgImportFile');
+  if(f){ f.value = ''; f.click(); }
+};
+$('#cfgImportFile').onchange = e => {
+  const f = e.target.files && e.target.files[0];
+  if(f) importConfigFile(f);
+};
 $('#qbTest').onclick = testQbit;
 $('#rotBtn').onclick = rotateToken;
 $('#rotCopy').onclick = () => {

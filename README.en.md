@@ -53,6 +53,7 @@ So the goal is deliberately narrow: **answer one question as fast and safely as 
 - **Disabled-file awareness**: rows show `N files disabled` when some files have priority 0 (set by you or another tool); refilling restores them automatically
 - **Read-only mount is enough**: file deletion is performed by qBittorrent itself; this tool needs no write access
 - **Browser-side settings (v0.4.x)**: view, test and change the qBittorrent connection (URL / username / password) plus listen address, path map and TTLs from the UI — saved straight into the config file and applied immediately (`listen` needs a restart). Passwords are written 0600 and never echoed back by any API or log
+- **Config backup**: Settings offers "Export config / Import config" — export the current settings as JSON and import it to restore them on another machine or after a reinstall. The export never contains the qBittorrent password or the access token, and importing never changes the existing password (files carrying password or token fields are rejected)
 - **Resizable & sortable table (v0.6.0)**: drag any column edge (double-click to reset, widths persisted); click 状态/name/category/size/missing headers to cycle asc → desc → default
 - **Single binary with embedded UI**: no Node/Python runtime, image under ~10 MB
 
