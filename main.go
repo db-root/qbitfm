@@ -1,6 +1,8 @@
 package main
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/rand"
@@ -1279,6 +1281,225 @@ func handleFill(w http.ResponseWriter, r *http.Request) {
 	cacheRep = nil // 优先级 / 状态都变了，让下一次巡检重新扫描
 	cacheMu.Unlock()
 	writeJSON(w, 200, map[string]any{"ok": "1", "results": results})
+}
+
+// ---------------- 导出种子（.torrent） ----------------
+
+const (
+	// maxExportHashes 一次最多导出多少个种子的 .torrent。
+	maxExportHashes = 200
+	// maxTorrentFileBytes 单个 .torrent 的大小上限，防止异常响应撑爆内存。
+	maxTorrentFileBytes = 64 << 20
+)
+
+// validExportHash 校验 hash 只能是 40 位（v1）或 64 位（v2）十六进制，
+// 避免把任意字符串拼进 qBittorrent 查询串。
+func validExportHash(h string) bool {
+	if len(h) != 40 && len(h) != 64 {
+		return false
+	}
+	for i := 0; i < len(h); i++ {
+		c := h[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+			return false
+		}
+	}
+	return true
+}
+
+// sanitizeTorrentName 把种子名清洗成可安全用作文件名的形式：
+// 把 / \\ : * ? " < > | 与控制字符换成 _，去首尾空格和点，最长 120 字符，空名回退 fallback。
+func sanitizeTorrentName(name, fallback string) string {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		name = fallback
+	}
+	var b strings.Builder
+	for _, r := range name {
+		switch {
+		case r < 0x20 || r == 0x7f:
+			b.WriteRune('_')
+		case strings.ContainsRune(`/\\:*?"<>|`, r):
+			b.WriteRune('_')
+		default:
+			b.WriteRune(r)
+		}
+	}
+	s := strings.Trim(b.String(), " .")
+	if rs := []rune(s); len(rs) > 120 {
+		s = strings.Trim(string(rs[:120]), " .")
+	}
+	if s == "" {
+		s = fallback
+	}
+	if s == "" {
+		s = "unnamed"
+	}
+	return s
+}
+
+// friendlyQbitErr 只保留面向用户的友好中文错误，不泄露 qbit 内部路径/状态码。
+func friendlyQbitErr(err error) string {
+	if err == nil {
+		return ""
+	}
+	s := err.Error()
+	for _, prefix := range []string{"无法连接 qBittorrent", "无法登录 qBittorrent", "qBittorrent 拒绝", "qBittorrent 要求登录", "导出失败", "读取 .torrent", "种子文件", "qBittorrent 返回"} {
+		if strings.HasPrefix(s, prefix) {
+			return s
+		}
+	}
+	return "无法连接 qBittorrent：请检查「设置 → qBittorrent 连接」"
+}
+
+// fetchTorrentBytes 从 qBittorrent 取单个种子的 .torrent 字节。
+func fetchTorrentBytes(ctx context.Context, hash string) ([]byte, error) {
+	resp, err := qbitDo(ctx, http.MethodGet, "/api/v2/torrents/export?"+url.Values{"hash": {hash}}.Encode(), nil, "")
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("导出失败：qBittorrent 未返回该种子的 .torrent 文件")
+	}
+	b, err := io.ReadAll(io.LimitReader(resp.Body, maxTorrentFileBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("读取 .torrent 文件失败")
+	}
+	if len(b) > maxTorrentFileBytes {
+		return nil, fmt.Errorf("种子文件超过大小上限")
+	}
+	if len(b) == 0 {
+		return nil, fmt.Errorf("qBittorrent 返回了空的 .torrent 文件")
+	}
+	return b, nil
+}
+
+// rfc5987Escape 对 filename* 的值做百分号编码（RFC 5987 / RFC 8187）。
+func rfc5987Escape(s string) string {
+	return strings.ReplaceAll(url.QueryEscape(s), "+", "%20")
+}
+
+func uniqueZipName(base string, used map[string]int) string {
+	name := base + ".torrent"
+	if used[name] == 0 {
+		used[name] = 1
+		return name
+	}
+	for i := 2; ; i++ {
+		n := fmt.Sprintf("%s (%d).torrent", base, i)
+		if used[n] == 0 {
+			used[n] = 1
+			return n
+		}
+	}
+}
+
+// handleExportTorrents 是 POST /api/torrents/export：把选中种子的 .torrent 导出下载。
+// 单个 hash 直接回 .torrent 字节；多个打包成 zip（失败的写进 _failed.txt）。
+// 纯导出，不改变 qBittorrent 状态，因此不记录操作日志。
+func handleExportTorrents(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, 405, map[string]string{"error": "POST only"})
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	var req struct {
+		Hashes []string `json:"hashes"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, 400, map[string]string{"error": "请求体格式错误：需要 JSON {\"hashes\":[\"...\"]}"})
+		return
+	}
+	if len(req.Hashes) == 0 {
+		writeJSON(w, 400, map[string]string{"error": "缺少 hashes"})
+		return
+	}
+	if len(req.Hashes) > maxExportHashes {
+		writeJSON(w, 400, map[string]string{"error": fmt.Sprintf("一次最多导出 %d 个种子（本次 %d 个），请分批操作", maxExportHashes, len(req.Hashes))})
+		return
+	}
+	hashes := make([]string, 0, len(req.Hashes))
+	seen := make(map[string]struct{}, len(req.Hashes))
+	for _, h := range req.Hashes {
+		h = strings.TrimSpace(h)
+		if !validExportHash(h) {
+			writeJSON(w, 400, map[string]string{"error": fmt.Sprintf("hash 格式不合法：%q", h)})
+			return
+		}
+		key := strings.ToLower(h)
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		hashes = append(hashes, h)
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+	defer cancel()
+
+	if len(hashes) == 1 {
+		h := hashes[0]
+		b, err := fetchTorrentBytes(ctx, h)
+		if err != nil {
+			writeJSON(w, 502, map[string]string{"error": friendlyQbitErr(err)})
+			return
+		}
+		name := sanitizeTorrentName(cachedTorrentName(h), h)
+		filename := name + ".torrent"
+		w.Header().Set("Content-Type", "application/x-bittorrent")
+		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=\"%s.torrent\"; filename*=UTF-8''%s", h, rfc5987Escape(filename)))
+		w.Header().Set("Content-Length", strconv.Itoa(len(b)))
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(b)
+		return
+	}
+
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	used := map[string]int{}
+	var failed []string
+	okCount := 0
+	for _, h := range hashes {
+		b, err := fetchTorrentBytes(ctx, h)
+		if err != nil {
+			failed = append(failed, h+": "+friendlyQbitErr(err))
+			continue
+		}
+		base := sanitizeTorrentName(cachedTorrentName(h), h)
+		zwName := uniqueZipName(base, used)
+		fw, err := zw.Create(zwName)
+		if err != nil {
+			failed = append(failed, h+": 写入压缩包失败")
+			continue
+		}
+		if _, err := fw.Write(b); err != nil {
+			failed = append(failed, h+": 写入压缩包失败")
+			continue
+		}
+		okCount++
+	}
+	if len(failed) > 0 {
+		fw, err := zw.Create("_failed.txt")
+		if err == nil {
+			_, _ = fw.Write([]byte(strings.Join(failed, "\n") + "\n"))
+		}
+	}
+	if err := zw.Close(); err != nil {
+		writeJSON(w, 502, map[string]string{"error": "打包种子文件失败"})
+		return
+	}
+	if okCount == 0 {
+		writeJSON(w, 502, map[string]string{"error": "导出失败：所选种子都无法从 qBittorrent 导出"})
+		return
+	}
+	zipName := "qbitfm-torrents-" + time.Now().Format("20060102-1504") + ".zip"
+	w.Header().Set("Content-Type", "application/zip")
+	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=\"%s\"", zipName))
+	w.Header().Set("Content-Length", strconv.Itoa(buf.Len()))
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(buf.Bytes())
 }
 
 // ---------------- 配置：唯一来源 = 配置文件 ----------------
@@ -2797,6 +3018,10 @@ func newMux() *http.ServeMux {
 	// 路径映射检查：只读检查（不写配置、不记操作日志），但接口是 POST，
 	// 沿用写操作同一套鉴权（会话 Cookie 需带 X-Requested-With）。
 	mux.HandleFunc("/api/pathmap/test", authWrite(handlePathMapTest))
+
+	// 导出种子（.torrent）：纯导出、不改 qbit 状态，不记操作日志；接口是 POST，
+	// 沿用写操作同一套鉴权（会话 Cookie 需带 X-Requested-With）。
+	mux.HandleFunc("/api/torrents/export", authWrite(handleExportTorrents))
 
 	mux.HandleFunc("/api/torrents/delete", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {

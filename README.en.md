@@ -46,6 +46,7 @@ So the goal is deliberately narrow: **answer one question as fast and safely as 
 - **Missing-file detail**: expand a row to see full paths and sizes, copy all paths in one click (accordion: one row open at a time)
 - **Search**: filter by name / save path / content path / category / missing-file path; space-separated keywords are ANDed, matches highlighted
 - **Delete torrents**: confirmation dialog, **files are kept by default**; tick "also delete files on disk" to remove them too (the option turns red as a warning)
+- **Export .torrent files**: select one or more torrents and use Export → Export .torrent to download them (multiple are zipped), so you can keep an archive after deleting the files
 - **Pause / resume**: triage torrents you intend to repair later
 - **Recheck & refill (v0.5.0)**: resets every file of that torrent back to priority 1 (clearing any leftover "do not download" flags), rechecks it, and then **actually starts downloading** the missing pieces. Available on `partial` rows and, with heavier wording, on `zombie` rows. The dialog states total size / missing size / bandwidth and disk I/O / private-tracker download accounting. Capped at 3 torrents per request (enforced server-side)
 - **Force recheck (verify only, v0.5.0)**: available on every row — including `ok` ones — to catch *corrupted or replaced* files that a `stat`-only audit cannot see. Reads the whole torrent; **never starts downloading**
@@ -254,6 +255,7 @@ If `qbitUser` is set but `qbitPass` is empty, a warning is logged at startup.
 | POST | `/api/torrents/pause` | Pause torrents; form field `hashes=…` |
 | POST | `/api/torrents/resume` | Resume torrents; form field `hashes=…` |
 | POST | `/api/torrents/recheck` | Recheck (refill); form field `hashes=…`, max 3 per request, never auto-resumes |
+| POST | `/api/torrents/export` | **Export .torrent files**: JSON body `{"hashes":[…]}` (1..200); one hash returns a `.torrent`, several are zipped; read-only, not logged |
 | GET | `/api/logs` | Parsed action-log entries for the last `days` days (default 7, 1–30); auth required |
 | GET | `/api/logs/download?days=1\|15\|30` | Download action logs for the chosen window (plaintext + monthly archives as one zip, `qbitfm-logs-YYYYMMDD.zip`); auth required |
 

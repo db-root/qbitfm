@@ -117,7 +117,9 @@
   .ddbtn.on{color:var(--fg);border-color:var(--accent);background:var(--chip-on-bg)}
   .ddbtn .n{min-width:16px;padding:0 4px;border-radius:999px;background:var(--accent);color:#fff;font-size:11px;line-height:16px;text-align:center;font-variant-numeric:tabular-nums}
   .ddcaret{font-size:13px;line-height:1;opacity:.85;margin-left:2px;display:inline-block;transform:translateY(0.5px)}
-  .ddpanel{position:absolute;top:calc(100% + 6px);left:0;z-index:40;width:260px;max-height:340px;overflow:auto;background:var(--card);border:1px solid var(--line);border-radius:10px;box-shadow:0 12px 30px rgba(0,0,0,.3);padding:8px}
+  .ddpanel{position:absolute;top:calc(100% + 6px);left:0;z-index:40;width:260px;max-width:calc(100vw - 16px);max-height:340px;overflow:auto;background:var(--card);border:1px solid var(--line);border-radius:10px;box-shadow:0 12px 30px rgba(0,0,0,.3);padding:8px}
+  /* 靠右的按钮（如「导出」）下拉面板改为右对齐，避免向右溢出视口把页面撑宽 */
+  .ddpanel.right{left:auto;right:0}
   .ddtools{display:flex;align-items:center;gap:8px;margin-bottom:6px}
   .ddsearch{flex:1;min-width:0;background:var(--input-bg);border:1px solid var(--line);color:var(--fg);border-radius:7px;padding:5px 8px;font-size:12px;outline:none}
   .ddsearch:focus{border-color:var(--accent)}
@@ -323,7 +325,7 @@
   @media (max-width:520px){ :root{--foot-h:66px} .foot{justify-content:flex-start;gap:6px;padding:9px 22px}
     .dirtbl{min-width:640px} .dirwrap{max-height:50vh}
     /* 窄屏筛选条会挤成一堆：分类/标签下拉改成底部弹层（整宽），筛选条本身继续换行 */
-    .ddpanel{position:fixed;left:0;right:0;bottom:0;top:auto;width:auto;max-height:65vh;border-radius:14px 14px 0 0;padding:12px 14px 18px;box-shadow:0 -10px 30px rgba(0,0,0,.4)}
+    .ddpanel,.ddpanel.right{position:fixed;left:0;right:0;bottom:0;top:auto;width:auto;max-height:65vh;border-radius:14px 14px 0 0;padding:12px 14px 18px;box-shadow:0 -10px 30px rgba(0,0,0,.4)}
     .ddopt{padding:9px 6px;font-size:13px}
   }
 </style>
@@ -408,9 +410,10 @@
     <span class="spacer"></span>
     <div class="dd" id="ddExport">
       <button type="button" class="ddbtn" id="ddExportBtn" aria-haspopup="true" aria-expanded="false" title="导出当前筛选后的结果为 CSV / JSON" data-i18n-title="btnExportTitle"><span data-i18n="btnExport">导出</span><span class="ddcaret" aria-hidden="true">▾</span></button>
-      <div class="ddpanel" id="ddExportPanel" hidden>
+      <div class="ddpanel right" id="ddExportPanel" hidden>
         <button type="button" class="ddopt" id="exCsvBtn" data-i18n="exportCsv">导出 CSV</button>
         <button type="button" class="ddopt" id="exJsonBtn" data-i18n="exportJson">导出 JSON</button>
+        <button type="button" class="ddopt" id="exTorrentBtn" data-i18n="exportTorrents">导出种子</button>
       </div>
     </div>
     <button class="danger" id="bulkDelete" data-i18n="bulkDelete">删除全部僵尸种子</button>
@@ -906,9 +909,13 @@ const I18N = {
     pmSampleMissing: '✗ 不存在',
     pmNotDir: '（不是目录）',
     btnExport: '导出',
-    btnExportTitle: '导出当前筛选后的结果为 CSV / JSON',
+    btnExportTitle: '导出当前筛选后的结果为 CSV / JSON，或导出所选种子的 .torrent 文件',
     exportCsv: '导出 CSV',
     exportJson: '导出 JSON',
+    exportTorrents: '导出种子',
+    exportTorrentsN: '导出种子（{n}）',
+    exportPickFirst: '请先勾选要导出的种子（可单选或多选）',
+    toastExportTorrentsFail: '导出种子失败：{msg}',
     exportEmptyTitle: '当前列表为空，没有可导出的条目',
     csvColName: '名称', csvColHash: '哈希', csvColCat: '分类', csvColTags: '标签', csvColSev: '状态',
     csvColSevText: '状态说明', csvColProgress: '进度(%)', csvColSize: '体积(bytes)', csvColSavePath: '保存路径',
@@ -1172,9 +1179,13 @@ const I18N = {
     pmSampleMissing: '✗ not found',
     pmNotDir: '(not a directory)',
     btnExport: 'Export',
-    btnExportTitle: 'Export the currently filtered results as CSV / JSON',
+    btnExportTitle: 'Export the currently filtered results as CSV / JSON, or export the selected .torrent files',
     exportCsv: 'Export CSV',
     exportJson: 'Export JSON',
+    exportTorrents: 'Export .torrent',
+    exportTorrentsN: 'Export .torrent ({n})',
+    exportPickFirst: 'Select one or more torrents to export first',
+    toastExportTorrentsFail: 'Failed to export torrents: {msg}',
     exportEmptyTitle: 'The list is empty, nothing to export',
     csvColName: 'Name', csvColHash: 'Hash', csvColCat: 'Category', csvColTags: 'Tags', csvColSev: 'Severity',
     csvColSevText: 'Status', csvColProgress: 'Progress (%)', csvColSize: 'Size (bytes)', csvColSavePath: 'Save path',
@@ -1203,6 +1214,7 @@ function applyI18n(){
     if(el.hasAttribute('aria-label')) el.setAttribute('aria-label', v);
     else el.setAttribute('aria-label', v);
   });
+  updateExportTorrentLabel();
 }
 
 // 主题应用：只改 <html data-theme>，颜色由 CSS 变量接管；save=true 才写入 localStorage（用户手动选择）
@@ -2460,10 +2472,12 @@ $('#rows').addEventListener('click', e => {
 $('#rows').addEventListener('change', e => {
   const c = e.target.closest('input.sel'); if(!c) return;
   if(c.checked) SEL.add(c.dataset.h); else SEL.delete(c.dataset.h);
+  updateExportTorrentLabel();
 });
 $('#checkAll').onchange = e => {
   // 只勾当前可见（筛选后）的行：筛选掉的行不该被「全选」带进批量操作
   if(e.target.checked) VISIBLE_HASHES.forEach(h => SEL.add(h)); else SEL.clear();
+  updateExportTorrentLabel();
   render();
 };
 $('#bulkDelete').onclick = () => {
@@ -2981,6 +2995,10 @@ function exportJsonText(rows){
 
 function downloadText(filename, text, mime){
   const blob = new Blob([text], {type: mime});
+  downloadBlob(filename, blob);
+}
+
+function downloadBlob(filename, blob){
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -2989,6 +3007,54 @@ function downloadText(filename, text, mime){
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function updateExportTorrentLabel(){
+  const btn = $('#exTorrentBtn');
+  if(!btn) return;
+  const n = SEL ? SEL.size : 0;
+  btn.textContent = n > 0 ? t('exportTorrentsN', {n}) : t('exportTorrents');
+}
+
+// 从 Content-Disposition 里取文件名：优先 RFC 5987 的 filename*（UTF-8），否则退回 filename。
+function filenameFromDisposition(cd){
+  if(!cd) return '';
+  const utf = /filename\*\s*=\s*(?:UTF-8|utf-8)''([^;]+)/i.exec(cd);
+  if(utf){
+    try { return decodeURIComponent(utf[1].trim().replace(/^"|"$/g, '')); } catch(e){}
+  }
+  const plain = /filename\s*=\s*"([^"]*)"/i.exec(cd) || /filename\s*=\s*([^;]+)/i.exec(cd);
+  return plain ? plain[1].trim().replace(/^"|"$/g, '') : '';
+}
+
+// 导出种子（.torrent）：勾选一个或多个，服务端单个直接回 .torrent，多个打包成 zip。
+async function exportTorrents(){
+  const hashes = Array.from(SEL);
+  if(!hashes.length) return toast(t('exportPickFirst'), true);
+  const btn = $('#exTorrentBtn');
+  if(btn) btn.disabled = true;
+  try {
+    const r = await fetch('/api/torrents/export', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json', [CSRF_HEADER]: CSRF_VALUE},
+      credentials: 'same-origin',
+      body: JSON.stringify({hashes: hashes})
+    });
+    if(!r.ok){
+      let msg = '';
+      try { const j = await r.json(); msg = (j && j.error) || ''; } catch(e){}
+      throw new Error(msg || ('HTTP ' + r.status));
+    }
+    const blob = await r.blob();
+    const fallback = hashes.length === 1 ? (hashes[0] + '.torrent') : ('qbitfm-torrents-' + exportStamp() + '.zip');
+    const filename = filenameFromDisposition(r.headers.get('Content-Disposition')) || fallback;
+    downloadBlob(filename, blob);
+    closeExportPanel();
+  } catch(e){
+    toast(t('toastExportTorrentsFail', {msg: e.message}), true);
+  } finally {
+    if(btn) btn.disabled = false;
+  }
 }
 
 function exportReport(kind){
@@ -3015,6 +3081,7 @@ function updateExportUI(){
 function openExportPanel(on){
   const p = $('#ddExportPanel'), b = $('#ddExportBtn');
   if(!p || !b) return;
+  if(on) updateExportTorrentLabel();
   p.hidden = !on;
   b.setAttribute('aria-expanded', on ? 'true' : 'false');
 }
@@ -3044,6 +3111,7 @@ $('#ddExportBtn').addEventListener('click', e => {
 $('#ddExportPanel').addEventListener('click', e => e.stopPropagation());
 $('#exCsvBtn').addEventListener('click', () => exportReport('csv'));
 $('#exJsonBtn').addEventListener('click', () => exportReport('json'));
+$('#exTorrentBtn').addEventListener('click', () => exportTorrents());
 
 // ---------------- 启动：主题 / 语言 / 首次加载 ----------------
 $('#themeBtn').onclick = () => applyTheme(currentTheme() === 'dark' ? 'light' : 'dark', true);

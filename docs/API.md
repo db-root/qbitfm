@@ -198,6 +198,46 @@ curl -X POST 'http://127.0.0.1:18099/api/torrents/fill?token=xxx' \
 | 缺 `hashes` / hash 格式非法 | 400 | `{"error":"缺少 hashes"}` / `{"error":"hash 格式不合法：\"xxx\""}` |
 | 超过 3 个 | 400 | `{"error":"一次最多重新校验 3 个种子（本次 4 个），请分批操作；…"}` |
 
+## POST /api/torrents/export · 导出种子（.torrent）
+
+把选中种子的 `.torrent` 文件从 qBittorrent 导出（对应 qbit 的 `GET /api/v2/torrents/export?hash=<hash>`）。
+**只读导出，不改变 qBittorrent 状态，因此不记录操作日志。**
+
+鉴权与其它写接口一致：需要会话 / 令牌；会话 Cookie 鉴权时必须带 `X-Requested-With: qbitfm`。
+
+`Content-Type: application/json`
+
+```json
+{"hashes":["<40位或64位十六进制hash>"]}
+```
+
+| 参数 | 必填 | 说明 |
+|---|---|---|
+| `hashes` | 是 | 1..200 个 hash；每个必须是 40 位（v1）或 64 位（v2）十六进制字符，否则 400 |
+
+响应分两种情况：
+
+- **单个 hash**：直接返回 `.torrent` 字节
+  - `Content-Type: application/x-bittorrent`
+  - `Content-Disposition: attachment; filename="<hash>.torrent"; filename*=UTF-8''<urlencoded 种子名>.torrent`
+  - 种子名来自最近一次巡检缓存；取不到或用 `hash` 兜底；文件名会清洗（`/ \ : * ? " < > |` 与控制字符换成 `_`，去首尾空格和点，限长 120 字符）
+- **多个 hash**：打包为 zip 返回
+  - `Content-Type: application/zip`
+  - `Content-Disposition: attachment; filename="qbitfm-torrents-YYYYMMDD-HHmm.zip"`
+  - zip 内是 `<清洗后的种子名>.torrent`，重名追加 ` (2)`、` (3)` 等
+  - 某个种子导出失败不会让整体失败：失败项写进 zip 里的 `_failed.txt`（每行 `<hash>: <原因>`），整体仍返回 200
+  - 全部失败时返回 502 JSON `{"error":"..."}`
+
+| 情况 | 状态码 | Body |
+|---|---|---|
+| 成功（单个 / 多个） | 200 | `.torrent` 或 zip 字节 |
+| 未鉴权 | 403 | `{"error":"token 无效"}` |
+| 非 POST | 405 | `{"error":"POST only"}` |
+| 缺 `hashes` / JSON 格式错误 / hash 格式非法 / 超过 200 个 | 400 | `{"error":"..."}` |
+| qBittorrent 通信失败 / 全部导出失败 | 502 | `{"error":"友好中文提示"}`（不暴露 qbit 内部路径与状态码） |
+
+---
+
 ## 连接信息（v0.4.0+）
 
 界面上的「设置」按钮就是这三个接口。**配置只有一个来源：配置文件**（程序不读环境变量），

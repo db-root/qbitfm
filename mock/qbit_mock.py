@@ -7,24 +7,24 @@ from urllib.parse import urlparse, parse_qs
 # 这里刻意覆盖三种情况：3 个标签 / 1 个标签 / 0 个标签，
 # 外加一个「无分类 + 无标签」的种子，用来验证「（未分类）」与「（无标签）」两个特殊项。
 TORRENTS = [
-  {"hash":"aaaa1111","name":"电影A.2024.1080p","state":"stalledUP","progress":1.0,"size":1073741824,"save_path":"/vol2/1000/qbit/电影","category":"电影","tags":"PT, 保种, 4K","content_path":"/vol2/1000/qbit/电影/电影A.2024.1080p/a.mp4"},
-  {"hash":"bbbb2222","name":"僵尸大包.2023","state":"stalledUP","progress":1.0,"size":5368709120,"save_path":"/vol2/1000/qbit/电影","category":"电影","tags":"PT","content_path":"/vol2/1000/qbit/电影/僵尸大包.2023/b.mp4"},
+  {"hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","name":"电影A.2024.1080p","state":"stalledUP","progress":1.0,"size":1073741824,"save_path":"/vol2/1000/qbit/电影","category":"电影","tags":"PT, 保种, 4K","content_path":"/vol2/1000/qbit/电影/电影A.2024.1080p/a.mp4"},
+  {"hash":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","name":"僵尸大包.2023","state":"stalledUP","progress":1.0,"size":5368709120,"save_path":"/vol2/1000/qbit/电影","category":"电影","tags":"PT","content_path":"/vol2/1000/qbit/电影/僵尸大包.2023/b.mp4"},
   # 已下完的整季包，但少了一集：progress=1 且部分文件缺失 => severity=partial（B-001 的主要场景）
-  {"hash":"cccc3333","name":"缺一集.2025.S01","state":"stalledUP","progress":1.0,"size":2147483648,"save_path":"/vol2/1000/qbit/电视剧","category":"电视剧","tags":"","content_path":"/vol2/1000/qbit/电视剧/缺一集.2025.S01"},
-  {"hash":"dddd4444","name":"正常剧.E01","state":"stalledUP","progress":1.0,"size":734003200,"save_path":"/vol2/1000/qbit/电视剧","category":"电视剧","tags":"保种","content_path":"/vol2/1000/qbit/电视剧/正常剧.E01/x.mp4"},
+  {"hash":"cccccccccccccccccccccccccccccccccccccccc","name":"缺一集.2025.S01","state":"stalledUP","progress":1.0,"size":2147483648,"save_path":"/vol2/1000/qbit/电视剧","category":"电视剧","tags":"","content_path":"/vol2/1000/qbit/电视剧/缺一集.2025.S01"},
+  {"hash":"dddddddddddddddddddddddddddddddddddddddd","name":"正常剧.E01","state":"stalledUP","progress":1.0,"size":734003200,"save_path":"/vol2/1000/qbit/电视剧","category":"电视剧","tags":"保种","content_path":"/vol2/1000/qbit/电视剧/正常剧.E01/x.mp4"},
   # 无分类 + 无标签：验证「（未分类）」「（无标签）」筛选（老 qbit 4.x 不返回 tags 字段时也是空标签）
-  {"hash":"eeee5555","name":"散装种子.2026","state":"stalledUP","progress":1.0,"size":104857600,"save_path":"/vol2/1000/qbit/其他","category":"","tags":"","content_path":"/vol2/1000/qbit/其他/散装种子.2026/e.mp4"},
+  {"hash":"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee","name":"散装种子.2026","state":"stalledUP","progress":1.0,"size":104857600,"save_path":"/vol2/1000/qbit/其他","category":"","tags":"","content_path":"/vol2/1000/qbit/其他/散装种子.2026/e.mp4"},
 ]
 # priority: 0 = 不下载，1 = 普通（与真实 qBittorrent 的 /torrents/files 字段一致）。
 # cccc3333 的第 3 个文件预置 priority=0：验证巡检的 disabledCount 与「补齐会把优先级恢复成 1」。
 FILES = {
- "aaaa1111":[{"name":"电影A.2024.1080p/a.mp4","size":1073741824,"progress":1.0,"priority":1}],
- "bbbb2222":[{"name":"僵尸大包.2023/b.mp4","size":5368709120,"progress":1.0,"priority":1}],
- "cccc3333":[{"name":"缺一集.2025.S01/e1.mkv","size":734003200,"progress":1.0,"priority":1},
+ "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa":[{"name":"电影A.2024.1080p/a.mp4","size":1073741824,"progress":1.0,"priority":1}],
+ "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb":[{"name":"僵尸大包.2023/b.mp4","size":5368709120,"progress":1.0,"priority":1}],
+ "cccccccccccccccccccccccccccccccccccccccc":[{"name":"缺一集.2025.S01/e1.mkv","size":734003200,"progress":1.0,"priority":1},
              {"name":"缺一集.2025.S01/e2.mkv","size":734003200,"progress":1.0,"priority":1},
              {"name":"缺一集.2025.S01/e3.mkv","size":679477248,"progress":1.0,"priority":0}],
- "dddd4444":[{"name":"正常剧.E01/x.mp4","size":734003200,"progress":1.0,"priority":1}],
- "eeee5555":[{"name":"散装种子.2026/e.mp4","size":104857600,"progress":1.0,"priority":1}],
+ "dddddddddddddddddddddddddddddddddddddddd":[{"name":"正常剧.E01/x.mp4","size":734003200,"progress":1.0,"priority":1}],
+ "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee":[{"name":"散装种子.2026/e.mp4","size":104857600,"progress":1.0,"priority":1}],
 }
 # 可选：模拟「账号密码登录」模式（MOCK_AUTH=1）。
 # 开启后除 /auth/login 外的接口都要求带 SID Cookie，用来验证客户端的登录/重登逻辑。
@@ -72,6 +72,15 @@ class H(BaseHTTPRequestHandler):
         if u.path.endswith('/torrents/info'): return self._json(TORRENTS)
         if u.path.endswith('/torrents/files'):
             h=parse_qs(u.query).get('hash',[''])[0]; return self._json(FILES.get(h,[]))
+        # 导出 .torrent：虚构字节，按 hash 区分内容；未知 hash 404（与真实 qBittorrent 一致）
+        if u.path.endswith('/torrents/export'):
+            h=parse_qs(u.query).get('hash',[''])[0]
+            if h not in {t['hash'] for t in TORRENTS}:
+                self.send_response(404); self.end_headers(); return
+            b = ('d4:infod6:lengthi1e4:name' + str(len(h)) + ':' + h + 'ee').encode()
+            self.send_response(200); self.send_header('Content-Type','application/x-bittorrent')
+            self.send_header('Content-Length',str(len(b))); self.end_headers(); self.wfile.write(b)
+            return
         # 与真实 qBittorrent 一致：纯文本 HTTP 200，例如 v5.3.1（需要登录，走上面的 _authed 检查）
         if u.path.endswith('/app/version'):
             b = MOCK_VERSION.encode()

@@ -45,6 +45,7 @@ qBittorrent 不会主动扫描磁盘，飞牛影视/相册等应用删文件时�
 - **搜索**：按种子名 / 保存路径 / 内容路径 / 分类 / 缺失文件路径过滤，空格分隔多关键词（AND），关键词高亮
 - **列宽可拖拽 + 列排序（v0.6.0）**：表头右侧 6px 手柄按住左右拖即可调列宽（双击恢复默认，宽度存 `localStorage` 刷新后保持，各列有最小宽度；列总宽超出时表格横向滚动，页面不会被撑破）；「状态 / 名称 / 分类 / 体积 / 缺失」五列可点表头排序，循环 **升序 → 降序 → 默认顺序**，表头用 ▲/▼ 与 `aria-sort` 标注方向；排序作用在筛选后的结果上，展开中的明细行跟着主行走
 - **删除种子**：点击即弹确认框，**默认不删文件**；勾选「同时删除磁盘文件」才连文件一起删（勾选后选项块变红警示）
+- **导出种子（.torrent）**：勾选一个或多个种子，从「导出 → 导出种子」把 `.torrent` 文件下载下来（多个打包成 zip），删了文件也能保留种子存档
 - **暂停 / 继续**：对「缺几个文件、以后想补」的种子做止血处理
 - **完整补齐（v0.5.0）**：在「部分缺失」行展开的明细区里一键「重新校验并补齐」——先把被设为「不下载」的文件恢复成正常优先级，再让 qBittorrent 全量校验，然后**开始下载缺失的文件**（只补缺的，不重下整个包）；「整包缺失」行给文案更重的「整包重下」。确认框写明总体积 / 缺失体积 / 会占带宽与磁盘 IO / PT 计入下载量，一次最多 3 个（服务端强制）
 - **强制校验（v0.5.0）**：「完好 / 未下完 / 无法判断」的行也能对单个种子跑一次真校验，**只校验、不下载**，用来发现「文件在、内容被损坏或被顶替」（巡检只 stat，抓不到这类问题）
@@ -395,6 +396,7 @@ go run . -config /tmp/qbitfm-dev.json
 | POST | `/api/torrents/resume` | 继续种子，form 参数 `hashes=…` |
 | POST | `/api/torrents/fill` | **完整补齐**：filePrio（恢复全部文件优先级）→ recheck → start，form 参数 `hashes=…`，一次最多 3 个，逐条回报 `error` |
 | POST | `/api/torrents/recheck` | **强制校验**：只校验、不发 start，form 参数 `hashes=…`，一次最多 3 个 |
+| POST | `/api/torrents/export` | **导出种子**：JSON 体 `{"hashes":[…]}`（1..200 个），单个返回 `.torrent`、多个打包 zip；只读导出，不记操作日志 |
 | GET | `/api/config` | 查看配置文件内容（listen / qbit 地址 / 用户名 / 是否已设密码 / pathMap / TTL / 超时 / 能否保存 / configError），不回显密码 |
 | POST | `/api/config/test` | 只测试连接，JSON 体 `{qbitUrl,qbitUser,qbitPass}`；失败也返回 200 + 可读原因 |
 | POST | `/api/config` | 保存到配置文件并立即生效（可带 `listen`/`pathMap`/`sessionTTL`/`rotateGrace`/`timeoutSeconds`/`logRotateDays`/`clearPass`）；非法值 400、目录不可写 409 |
